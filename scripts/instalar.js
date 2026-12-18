@@ -68,6 +68,11 @@ if (lockBefore !== lockAfter || !fs.existsSync(electronExe)) {
   say('Instalando as dependências (npm ci). Na primeira vez leva alguns minutos...');
   if (!run('npm', ['ci', '--no-audit', '--no-fund']).ok) fail('O npm ci falhou. Veja a mensagem acima.');
 }
+// npm 11 may skip install scripts: then download Electron with its own install script.
+if (!fs.existsSync(electronExe) && fs.existsSync(path.join(DIR, 'node_modules', 'electron', 'install.js'))) {
+  say('Baixando o Electron...');
+  run(process.execPath, [path.join(DIR, 'node_modules', 'electron', 'install.js')]);
+}
 if (!fs.existsSync(electronExe)) fail('O Electron não foi instalado (node_modules/electron). Rode de novo.');
 
 // ---------- shortcuts ----------
