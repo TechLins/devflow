@@ -276,6 +276,22 @@ const handlers = {
   'jira:auth': () => jiraAuth.info(),
   'jira:setAuth': (a) => jiraAuth.write(a || {}),
   'jira:test': async () => jira.me(cfg(), await jiraAuth.read()),
+  'jira:search': async (q) => {
+    const list = await jira.search(cfg(), await jiraAuth.read(), q);
+    return list.map((x) => { const p = x.branch ? flow.parseBranch(x.branch) : null; return { ...x, branchKind: p ? p.kind : '' }; });
+  },
+  // Every flow branch in the repositories (here and on GitHub, as of the last fetch), for the autocomplete.
+  'branch:list': async () => {
+    const list = await repos.scan(cfg().folders, cfg());
+    const map = new Map();
+    await Promise.all(list.filter((x) => !x.error).map(async (r) => {
+      for (const b of await flow.flowBranches(r.dir, cfg())) {
+        if (!map.has(b)) map.set(b, { branch: b, ...flow.parseBranch(b), repos: [] });
+        map.get(b).repos.push(r.name);
+      }
+    }));
+    return [...map.values()].sort((a, b) => b.key.localeCompare(a.key, undefined, { numeric: true }));
+  },
   'jira:issue': async (key) => {
     const r = await jira.issue(cfg(), await jiraAuth.read(), key);
     const p = r.branch ? flow.parseBranch(r.branch) : null;

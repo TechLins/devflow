@@ -325,20 +325,24 @@ async function switchTo(dir, branch) {
   if (!r.ok) throw new Error(why(r));
 }
 
-// The flow branches of a Jira id in this repository, here and on GitHub (as of the last fetch).
-async function findByKey(dir, key, cfg) {
+// Every flow branch of this repository, here and on GitHub (as of the last fetch).
+async function flowBranches(dir, cfg) {
   const c = defaults(cfg);
-  const k = String(key || '').trim().toUpperCase();
-  if (!KEY.test(k)) return [];
   const r = await git(dir, ['for-each-ref', '--format=%(refname)', 'refs/heads', `refs/remotes/${c.remote}`]);
   if (!r.ok) return [];
   const names = new Set();
   for (const ref of r.stdout.split(/\r?\n/).filter(Boolean)) {
     const name = ref.startsWith('refs/heads/') ? ref.slice(11) : ref.slice(`refs/remotes/${c.remote}/`.length);
-    const info = parseBranch(name);
-    if (info && info.key === k) names.add(name);
+    if (parseBranch(name)) names.add(name);
   }
   return [...names];
+}
+
+// The flow branches of a Jira id in this repository, here and on GitHub (as of the last fetch).
+async function findByKey(dir, key, cfg) {
+  const k = String(key || '').trim().toUpperCase();
+  if (!KEY.test(k)) return [];
+  return (await flowBranches(dir, cfg)).filter((b) => parseBranch(b).key === k);
 }
 
 // Where one branch stands in one repository: here, on GitHub, current, commits to send or to bring.
@@ -369,5 +373,5 @@ async function discard(dir, files) {
 module.exports = {
   KINDS, COMMIT_TYPES, defaults, inOrg, slugify, branchName, parseBranch, readInput,
   status, localBranches, exists, fetch, start, commit, commitMessage, push, baseOf, updateFromBase,
-  remoteFull, prsFor, prTemplate, finish, close, pull, switchTo, discard, findByKey, branchState,
+  remoteFull, prsFor, prTemplate, finish, close, pull, switchTo, discard, flowBranches, findByKey, branchState,
 };

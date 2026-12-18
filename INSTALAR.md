@@ -41,7 +41,7 @@ O instalador ainda não tem assinatura digital. Se aparecer **"O Windows protege
 2. O Jira aparece como link para abrir a issue. O token do Jira é opcional (passo 4).
 3. Em **Pastas dos repositórios**, adicione a pasta dos clones (ex.: `C:\dev\provtech`) e clique em **Salvar**.
 4. (Opcional) Para o DevFlow preencher a branch sozinho ao digitar o id da issue, abra **Configurações → Jira: preencher a branch pelo id**, informe seu e-mail do Jira e um token de API (crie em https://id.atlassian.com/manage-profile/security/api-tokens) e clique em **Testar conexão**. O token fica criptografado só no seu computador e o DevFlow só lê a issue. Sem isso, você cola o campo Branch.
-5. Para começar uma issue: abra o repositório, clique em **Iniciar Feature / Fix / Hotfix** e **cole o campo Branch do Jira**. Marque os outros repositórios que a issue também mexe.
+5. Para começar uma issue: abra o repositório, clique em **Iniciar Feature / Fix / Hotfix** e comece a digitar o id ou parte do nome (ex.: `DJB`). O DevFlow sugere as branches que já existem nos repositórios e, com o token do Jira, as suas issues abertas com o campo Branch. Escolha com as setas e Enter, ou cole o campo Branch. Marque os outros repositórios que a issue também mexe.
 6. Para acompanhar a mesma branch em vários repositórios e finalizar em todos de uma vez, use **Branches** no menu.
 
 | Tipo | Sai de | Finalizar abre PR para |

@@ -91,4 +91,29 @@ async function issue(cfg, auth, rawKey) {
   };
 }
 
-module.exports = { issue, me, DEFAULT_BRANCH_FIELD };
+// Issues for the autocomplete (read-only): "DJB" or "DJB-" lists the dev's open issues in the project;
+// "DJB-25" the open issues of the project whose key starts with it; other text searches the issues' text.
+async function search(cfg, auth, rawQuery, max = 8) {
+  ready(cfg, auth);
+  const q = String(rawQuery || '').trim();
+  if (q.length < 2) return [];
+  const field = cfg.jiraBranchField || DEFAULT_BRANCH_FIELD;
+  const proj = /^([A-Za-z][A-Za-z0-9]+)(-\d*)?$/.exec(q);
+  const mine = proj && !/\d/.test(proj[2] || '');
+  const jql = proj
+    ? `project = "${proj[1].toUpperCase()}"${mine ? ' AND assignee = currentUser()' : ''} AND statusCategory != Done ORDER BY updated DESC`
+    : `text ~ "${q.replace(/["\\]/g, ' ').trim()}*" AND statusCategory != Done ORDER BY updated DESC`;
+  const r = await request(cfg.jiraUrl, `rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&maxResults=50&fields=summary,issuetype,status,${encodeURIComponent(field)}`, auth);
+  if (r.status === 400 && proj) return []; // not a project key: nothing to suggest
+  if (r.status !== 200) throw new Error(explain(r.status, r.json));
+  const prefix = q.toUpperCase();
+  return ((r.json && r.json.issues) || [])
+    .filter((i) => !proj || i.key.toUpperCase().startsWith(prefix))
+    .slice(0, max)
+    .map((i) => {
+      const f = i.fields || {};
+      return { key: i.key, summary: f.summary || '', type: (f.issuetype && f.issuetype.name) || '', status: (f.status && f.status.name) || '', branch: typeof f[field] === 'string' ? f[field].trim() : '' };
+    });
+}
+
+module.exports = { issue, me, search, DEFAULT_BRANCH_FIELD };

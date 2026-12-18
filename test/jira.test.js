@@ -18,11 +18,18 @@ const ISSUES = {
   'DJB-302': { summary: 'Corrigir saldo do cliente após estorno', issuetype: { name: 'Bug' }, status: { name: 'Backlog' }, customfield_10436: null },
 };
 
-let server; let base;
+let server; let base; let lastJql = '';
 test.before(async () => {
   server = http.createServer((req, res) => {
     if (req.headers.authorization !== BASIC) { res.writeHead(401); res.end('{}'); return; }
     const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/rest/api/3/search/jql') {
+      // Records the JQL; answers with every issue (the code filters by key prefix).
+      lastJql = u.searchParams.get('jql');
+      if (req.method !== 'GET') { res.writeHead(405); res.end('{}'); return; }
+      res.end(JSON.stringify({ issues: Object.entries(ISSUES).map(([key, fields]) => ({ key, fields })) }));
+      return;
+    }
     if (u.pathname === '/rest/api/3/myself') { res.end(JSON.stringify({ displayName: 'Dev Teste', emailAddress: AUTH.email })); return; }
     const m = /^\/rest\/api\/3\/issue\/([^/]+)$/.exec(u.pathname);
     const f = m && ISSUES[decodeURIComponent(m[1])];
@@ -42,6 +49,20 @@ test('lê o campo Branch da issue (hotfix)', async () => {
   assert.strictEqual(r.type, 'Bug');
   assert.strictEqual(r.fromParent, false);
   assert.strictEqual(r.url, `${base}/browse/DJB-254`);
+});
+
+test('autocompletar: issues do dev pelo prefixo, por id parcial e por texto', async () => {
+  const mine = await jira.search(cfg(), AUTH, 'djb');
+  assert.match(lastJql, /project = "DJB" AND assignee = currentUser\(\) AND statusCategory != Done/);
+  assert.strictEqual(mine.length, 4);
+  const part = await jira.search(cfg(), AUTH, 'DJB-30');
+  assert.doesNotMatch(lastJql, /assignee/);
+  assert.deepStrictEqual(part.map((x) => x.key), ['DJB-300', 'DJB-301', 'DJB-302']);
+  assert.strictEqual(part[0].branch, 'feature/DJB-300-ajustar-limite-bolao');
+  assert.strictEqual(part[2].branch, '');
+  await jira.search(cfg(), AUTH, 'limite "bolão"');
+  assert.match(lastJql, /^text ~ "limite  bolão\*"/);
+  assert.deepStrictEqual(await jira.search(cfg(), AUTH, 'd'), []);
 });
 
 test('subtarefa sem Branch usa a branch da issue pai', async () => {

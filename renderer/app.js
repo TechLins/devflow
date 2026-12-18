@@ -288,7 +288,7 @@ function renderChanges(box, repo, s) {
 }
 
 function startDialog(kind, repo, preset) {
-  const input = h('input', { type: 'text', placeholder: 'cole o campo Branch do Jira, ou digite DJB-123' });
+  const input = h('input', { type: 'text', placeholder: 'digite o id, parte do nome ou cole o campo Branch do Jira', autocomplete: 'off' });
   const desc = h('input', { type: 'text', placeholder: '3 ou 4 palavras, ex.: ajuste no bolao' });
   const preview = h('div', { class: 'preview mono' }, '...');
   const publish = h('input', { type: 'checkbox', checked: true });
@@ -370,7 +370,72 @@ function startDialog(kind, repo, preset) {
         } }, 'Usar esta')));
     }
   };
-  input.addEventListener('input', () => { upd(); clearTimeout(timer); timer = setTimeout(lookup, 400); });
+  // ---- autocomplete: branches already in the repositories, and Jira issues when the dev saved the token ----
+  const ac = h('div', { class: 'ac', hidden: true });
+  let branchList = [];
+  call('branch:list').then((l) => { branchList = l; }).catch(() => {});
+  let acItems = [];
+  let acSel = -1;
+  let acTimer = null;
+  let acAsk = '';
+  const acHide = () => { ac.hidden = true; acItems = []; acSel = -1; };
+  const acDraw = (jiraList, jiraNote) => {
+    ac.textContent = '';
+    const rows = [];
+    acItems.forEach((it, i) => {
+      if (i === 0 || acItems[i - 1].src !== it.src) rows.push(h('div', { class: 'ac-head' }, it.src === 'branch' ? 'Branches nos repositórios' : 'Issues no Jira'));
+      rows.push(h('div', { class: `ac-item${i === acSel ? ' on' : ''}`, onmousedown: (e) => { e.preventDefault(); acChoose(it); } },
+        it.src === 'branch'
+          ? [h('span', { class: `pill ${it.kind}` }, KIND_LABEL[it.kind]), h('span', { class: 'mono' }, it.branch), h('span', { class: 'muted' }, it.repos.join(', '))]
+          : [h('strong', null, it.key), h('span', null, it.summary), h('span', { class: 'muted' }, `${it.type} · ${it.status}`), h('span', { class: it.branch ? 'mono' : 'muted' }, it.branch ? `→ ${it.branch}` : 'sem Branch')]));
+    });
+    if (jiraNote) rows.push(h('div', { class: 'ac-head' }, jiraNote));
+    ac.append(...rows);
+    ac.hidden = !rows.length;
+  };
+  const acRun = async () => {
+    const q = input.value.trim();
+    if (q.length < 2) { acHide(); return; }
+    const ql = q.toLowerCase();
+    const branches = branchList.filter((b) => b.branch.toLowerCase().includes(ql) && b.branch !== q).slice(0, 8).map((b) => ({ src: 'branch', ...b }));
+    acItems = branches;
+    acSel = -1;
+    acDraw(null, hasAuth ? 'Buscando no Jira...' : '');
+    if (!hasAuth) return;
+    acAsk = q;
+    let issues = [];
+    let note = '';
+    try { issues = await call('jira:search', q); } catch (e) { note = `Jira: ${e.message}`; }
+    if (acAsk !== q || input.value.trim() !== q) return;
+    acItems = [...branches, ...issues.map((x) => ({ src: 'jira', ...x }))];
+    acDraw(null, note || (issues.length || branches.length ? '' : 'Nada encontrado.'));
+  };
+  const acChoose = (it) => {
+    acHide();
+    if (it.src === 'branch') {
+      input.value = it.branch;
+      others.forEach((o) => { if (it.repos.includes(o.r.name)) o.box.checked = true; });
+    } else if (it.branch && it.branchKind) {
+      input.value = it.branch;
+    } else {
+      input.value = it.key;
+      if (it.type && /bug/i.test(it.type) && kind === 'feature') setKind('fix');
+      desc.value = it.summary.split(/\s+/).slice(0, 5).join(' ');
+    }
+    upd();
+    asked = '';
+    lookup();
+    input.focus();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (ac.hidden || !acItems.length) return;
+    if (e.key === 'ArrowDown') { acSel = (acSel + 1) % acItems.length; acDraw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { acSel = (acSel - 1 + acItems.length) % acItems.length; acDraw(); e.preventDefault(); }
+    else if (e.key === 'Enter' && acSel >= 0) { acChoose(acItems[acSel]); e.preventDefault(); }
+    else if (e.key === 'Escape') { acHide(); e.preventDefault(); e.stopPropagation(); }
+  });
+  input.addEventListener('blur', () => setTimeout(acHide, 150));
+  input.addEventListener('input', () => { upd(); clearTimeout(timer); timer = setTimeout(lookup, 400); clearTimeout(acTimer); acTimer = setTimeout(acRun, 300); });
   desc.addEventListener('input', upd);
   const go2 = h('button', { class: 'btn primary', 'data-busy': 'Criando...', onclick: (e) => busy(e.currentTarget, async () => {
     err.textContent = '';
@@ -388,7 +453,7 @@ function startDialog(kind, repo, preset) {
   openModal(
     title, help,
     h('div', { class: 'form', style: 'margin-top:14px' },
-      h('label', null, 'Branch ou id'), input, h('label', null, ''), jiraBox, h('label', null, ''), found, h('label', null, 'Descrição'), desc, h('label', null, 'Branch'), preview,
+      h('label', null, 'Branch ou id'), h('div', { class: 'ac-wrap' }, input, ac), h('label', null, ''), jiraBox, h('label', null, ''), found, h('label', null, 'Descrição'), desc, h('label', null, 'Branch'), preview,
       h('label', null, ''), h('label', { class: 'row' }, publish, 'Publicar no GitHub agora')),
     h('div', { class: 'hint', style: 'margin-top:8px' }, 'Dica: digite o id e o DevFlow preenche pelo campo Branch do Jira (se você salvou o token em Configurações), ou cole o campo Branch da issue. O nome sai igual em todos os repositórios.'),
     others.length ? h('div', { style: 'margin-top:14px' }, h('div', { class: 'hint' }, 'A issue mexe em outros repositórios? Marque e a branch é criada com o mesmo nome em todos:'),

@@ -123,6 +123,9 @@ test('finds the branches of a Jira id and where they stand', async () => {
   const found = await flow.findByKey(clone, 'djb-9', cfg);
   assert.deepStrictEqual(found, ['fix/DJB-9-erro-no-extrato']);
   assert.deepStrictEqual(await flow.findByKey(clone, 'DJB-999', cfg), []);
+  const all = await flow.flowBranches(clone, cfg);
+  assert.ok(all.includes('fix/DJB-9-erro-no-extrato') && all.includes('feature/DJB-123-ajuste-no-bolao'));
+  assert.ok(!all.includes('main') && !all.includes('develop'));
   const st = await flow.branchState(clone, 'fix/DJB-9-erro-no-extrato', cfg);
   assert.strictEqual(st.local, true);
   assert.strictEqual(st.remote, true);

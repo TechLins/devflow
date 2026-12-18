@@ -9,7 +9,7 @@ const CALLS = [
   'inbox:get', 'inbox:check', 'open:url',
   'branches:all', 'branch:state', 'branch:find',
   'update:get', 'update:check', 'update:install',
-  'jira:issue', 'jira:test', 'jira:auth', 'jira:setAuth',
+  'jira:issue', 'jira:search', 'branch:list', 'jira:test', 'jira:auth', 'jira:setAuth',
 ];
 
 contextBridge.exposeInMainWorld('devflow', {
