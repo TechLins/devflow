@@ -3,7 +3,7 @@
 
 const path = require('path');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, shell, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, shell, ipcMain, dialog, safeStorage } = require('electron');
 
 // Apps opened from the Dock or a launcher don't get the shell PATH: add the usual places of git and gh.
 if (process.platform !== 'win32') {
@@ -16,11 +16,14 @@ const flow = require('./core/flow');
 const repos = require('./core/repos');
 const inbox = require('./core/inbox');
 const github = require('./core/github');
+const jira = require('./core/jira');
+const secret = require('./core/secret');
 
 const ICONS = path.join(__dirname, 'icons');
 const icon = (name) => nativeImage.createFromPath(path.join(ICONS, name));
 const cfgDir = () => process.env.DEVFLOW_CONFIG_DIR || app.getPath('userData');
 const cfg = () => config.read(cfgDir());
+const jiraAuth = secret.create(cfgDir, safeStorage);
 
 let win = null;
 let tray = null;
@@ -212,6 +215,14 @@ const handlers = {
   'inbox:get': () => box,
   'inbox:check': () => check(),
   'open:url': (url) => openExternal(url),
+  'jira:auth': () => jiraAuth.info(),
+  'jira:setAuth': (a) => jiraAuth.write(a || {}),
+  'jira:test': async () => jira.me(cfg(), await jiraAuth.read()),
+  'jira:issue': async (key) => {
+    const r = await jira.issue(cfg(), await jiraAuth.read(), key);
+    const p = r.branch ? flow.parseBranch(r.branch) : null;
+    return { ...r, branchKind: p ? p.kind : '' };
+  },
 };
 
 for (const [name, fn] of Object.entries(handlers)) {

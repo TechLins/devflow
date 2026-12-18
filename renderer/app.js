@@ -279,36 +279,89 @@ function startDialog(kind, repo) {
   const publish = h('input', { type: 'checkbox', checked: true });
   const others = state.repos.filter((r) => r.dir !== repo.dir).map((r) => ({ r, box: h('input', { type: 'checkbox' }) }));
   const err = h('div', { class: 'err' });
+  const title = h('h2');
+  const help = h('div', { class: 'hint' });
+  const jiraBox = h('div', { class: 'hint jira-box' });
+  let jiraBranch = ''; // the issue's Branch field, when the input is just its id
+  let asked = '';
+  let timer = null;
+  let hasAuth = false;
+  const slug = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const setKind = (k) => {
+    kind = k;
+    title.textContent = `Iniciar ${KIND_LABEL[k]}`;
+    help.textContent = KIND_HELP[k];
+    go2.textContent = `Iniciar ${KIND_LABEL[k]}`;
+  };
   const upd = () => {
     const v = input.value.trim();
-    const full = /^(feature|fix|hotfix)\//.test(v);
+    const full = /^(feature|fix|hotfix)\//.test(v) || Boolean(jiraBranch);
     desc.disabled = full;
     const m = /^([A-Za-z][A-Za-z0-9]+-\d+)\s*(.*)$/.exec(v);
-    const slug = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-    preview.textContent = full ? v : m ? `${kind}/${m[1].toUpperCase()}-${slug(desc.value || m[2]) || '...'}` : `${kind}/DJB-...`;
+    preview.textContent = jiraBranch || (/^(feature|fix|hotfix)\//.test(v) ? v : m ? `${kind}/${m[1].toUpperCase()}-${slug(desc.value || m[2]) || '...'}` : `${kind}/DJB-...`);
   };
-  input.addEventListener('input', upd); desc.addEventListener('input', upd);
+  const lookup = async () => {
+    const v = input.value.trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9]+-\d+$/.test(v)) { asked = ''; jiraBox.textContent = ''; return; }
+    if (v === asked) return;
+    asked = v;
+    if (!hasAuth) {
+      jiraBox.textContent = '';
+      jiraBox.append('Para preencher a branch pelo Jira, informe seu e-mail e token do Jira em ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); closeModal(); go('settings'); } }, 'Configurações'), '.');
+      return;
+    }
+    jiraBox.textContent = '';
+    jiraBox.append(h('span', { class: 'spin' }), ` Lendo ${v} no Jira...`);
+    let r;
+    try { r = await call('jira:issue', v); } catch (e) {
+      if (asked !== v) return;
+      jiraBox.textContent = `${e.message} Você pode digitar a descrição à mão.`;
+      return;
+    }
+    if (asked !== v || input.value.trim().toUpperCase() !== v) return;
+    jiraBox.textContent = '';
+    jiraBox.append(h('div', null, ext(r.url, r.key), ` · ${r.type} · ${r.status}`), h('div', null, h('strong', null, r.summary)));
+    if (r.branch && r.branchKind) {
+      jiraBranch = r.branch;
+      if (r.branchKind !== kind) setKind(r.branchKind);
+      jiraBox.append(h('div', { class: 'ok' }, `✓ Branch do campo Branch do Jira${r.fromParent ? ' (da issue pai)' : ''}.`));
+    } else {
+      if (r.branch) jiraBox.append(h('div', { class: 'warn' }, `O campo Branch "${r.branch}" não segue feature/, fix/ ou hotfix/ + id. Montei pelo título.`));
+      else jiraBox.append(h('div', { class: 'warn' }, 'O campo Branch está vazio no Jira. Montei pelo título; ajuste a descrição se quiser.'));
+      if (kind !== 'hotfix' && r.suggestedKind !== kind) setKind(r.suggestedKind);
+      if (!desc.value.trim()) desc.value = r.summary.split(/\s+/).slice(0, 5).join(' ');
+    }
+    upd();
+  };
+  input.addEventListener('input', () => {
+    jiraBranch = '';
+    upd();
+    clearTimeout(timer);
+    timer = setTimeout(lookup, 400);
+  });
+  desc.addEventListener('input', upd);
   const go2 = h('button', { class: 'btn primary', 'data-busy': 'Criando...', onclick: (e) => busy(e.currentTarget, async () => {
     err.textContent = '';
     const dirs = [repo.dir, ...others.filter((o) => o.box.checked).map((o) => o.r.dir)];
-    const res = await call('flow:start', { dirs, kind, input: input.value, description: desc.value, publish: publish.checked });
+    const res = await call('flow:start', { dirs, kind, input: jiraBranch || input.value, description: jiraBranch ? '' : desc.value, publish: publish.checked });
     const failed = res.filter((x) => x.error);
     if (failed.length) err.textContent = failed.map((x) => `${x.dir.split(/[\\/]/).pop()}: ${x.error}`).join('\n');
     const okList = res.filter((x) => !x.error);
     if (okList.length) toast(okList.map((x) => `${x.dir.split(/[\\/]/).pop()}: ${x.steps.join(' ')}`).join('\n'));
     if (!failed.length) closeModal();
     loadRepos();
-  }) }, `Iniciar ${KIND_LABEL[kind]}`);
+  }) });
+  setKind(kind);
   openModal(
-    h('h2', null, `Iniciar ${KIND_LABEL[kind]}`),
-    h('div', { class: 'hint' }, KIND_HELP[kind]),
+    title, help,
     h('div', { class: 'form', style: 'margin-top:14px' },
-      h('label', null, 'Id do Jira'), input, h('label', null, 'Descrição'), desc, h('label', null, 'Branch'), preview,
+      h('label', null, 'Id do Jira'), input, h('label', null, ''), jiraBox, h('label', null, 'Descrição'), desc, h('label', null, 'Branch'), preview,
       h('label', null, ''), h('label', { class: 'row' }, publish, 'Publicar no GitHub agora')),
     others.length ? h('div', { style: 'margin-top:14px' }, h('div', { class: 'hint' }, 'A issue mexe em outros repositórios? A branch tem o mesmo nome em todos:'),
       h('div', { class: 'choices' }, others.map((o) => h('label', null, o.box, o.r.name)))) : null,
     err,
     h('div', { class: 'row', style: 'margin-top:16px' }, h('span', { class: 'spacer' }), h('button', { class: 'btn', onclick: closeModal }, 'Cancelar'), go2));
+  call('jira:auth').then((a) => { hasAuth = a.hasToken; if (asked) { asked = ''; lookup(); } }).catch(() => {});
   input.focus();
 }
 
@@ -373,17 +426,44 @@ async function renderSettings() {
   const mainB = h('input', { type: 'text', value: c.main });
   const devB = h('input', { type: 'text', value: c.develop });
   const remote = h('input', { type: 'text', value: c.remote });
-  const jira = h('input', { type: 'text', value: c.jiraUrl, placeholder: 'https://suaempresa.atlassian.net' });
   const every = h('input', { type: 'text', value: String(c.checkEveryMin), style: 'width:80px' });
   const notify = h('input', { type: 'checkbox', checked: c.notify });
   main.append(h('div', { class: 'card' }, h('strong', null, 'Fluxo e avisos'),
     h('div', { class: 'form', style: 'margin-top:10px' },
       h('label', null, 'Branch de produção'), mainB, h('label', null, 'Branch de integração'), devB, h('label', null, 'Remoto'), remote,
-      h('label', null, 'Jira'), jira, h('label', null, 'Verificar PRs a cada'), h('div', { class: 'row' }, every, ' minutos'),
+      h('label', null, 'Verificar PRs a cada'), h('div', { class: 'row' }, every, ' minutos'),
       h('label', null, ''), h('label', { class: 'row' }, notify, 'Notificar quando chegar PR para eu revisar'))));
+  const jira = h('input', { type: 'text', value: c.jiraUrl, placeholder: 'https://suaempresa.atlassian.net' });
+  const jiraEmail = h('input', { type: 'text', placeholder: 'seu e-mail do Jira' });
+  const jiraToken = h('input', { type: 'password', placeholder: 'cole o token de API' });
+  const jiraField = h('input', { type: 'text', value: c.jiraBranchField || 'customfield_10436' });
+  const jiraState = h('div', { class: 'hint' });
+  call('jira:auth').then((a) => {
+    jiraEmail.value = a.email;
+    if (a.hasToken) jiraToken.placeholder = 'token salvo (deixe vazio para manter)';
+    if (!a.canEncrypt) jiraState.textContent = 'Este sistema não tem cofre de senhas: o token não pode ser salvo.';
+  }).catch(() => {});
+  const saveJira = () => call('jira:setAuth', { email: jiraEmail.value, token: jiraToken.value });
+  main.append(h('div', { class: 'card' }, h('strong', null, 'Jira'),
+    h('div', { class: 'hint' }, 'Ao digitar o id da issue em Iniciar, o DevFlow lê o campo Branch da issue. Use o seu login do Jira: o token é criado em ',
+      ext('https://id.atlassian.com/manage-profile/security/api-tokens', 'id.atlassian.com → Tokens de API'), ' e fica guardado criptografado neste computador.'),
+    h('div', { class: 'form', style: 'margin-top:10px' },
+      h('label', null, 'Endereço'), jira, h('label', null, 'E-mail'), jiraEmail, h('label', null, 'Token de API'), jiraToken,
+      h('label', null, 'Campo Branch'), jiraField),
+    h('div', { class: 'row', style: 'margin-top:10px' },
+      h('button', { class: 'btn', 'data-busy': 'Testando...', onclick: (e) => busy(e.currentTarget, async () => {
+        state.cfg = await call('config:set', { jiraUrl: jira.value.trim(), jiraBranchField: jiraField.value.trim() });
+        await saveJira();
+        jiraToken.value = '';
+        const me = await call('jira:test');
+        jiraState.textContent = `✓ Conectado como ${me.name || me.email}.`;
+      }) }, 'Testar conexão'), jiraState)));
+
   main.append(h('div', { class: 'row', style: 'margin-top:16px' }, h('span', { class: 'spacer' }),
     h('button', { class: 'btn primary', onclick: (e) => busy(e.currentTarget, async () => {
-      state.cfg = await call('config:set', { folders, main: mainB.value.trim(), develop: devB.value.trim(), remote: remote.value.trim(), jiraUrl: jira.value.trim(), checkEveryMin: Number(every.value), notify: notify.checked });
+      state.cfg = await call('config:set', { folders, main: mainB.value.trim(), develop: devB.value.trim(), remote: remote.value.trim(), jiraUrl: jira.value.trim(), jiraBranchField: jiraField.value.trim(), checkEveryMin: Number(every.value), notify: notify.checked });
+      await saveJira();
+      jiraToken.value = '';
       toast('Configurações salvas.');
       loadRepos();
     }) }, 'Salvar')));
