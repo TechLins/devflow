@@ -88,7 +88,7 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal
 // Data is read when a tab opens for the first time, on "Atualizar", after an action in it, or when the
 // window comes back to the front (only the visible repository, at most every 20 s).
 
-const TAB_TITLE = { review: 'Revisar PRs', branches: 'Branches', settings: 'Configurações' };
+const TAB_TITLE = { home: 'Início', review: 'Revisar PRs', branches: 'Branches', settings: 'Configurações' };
 const tabs = [];
 const tabId = (kind, dir) => (kind === 'repo' ? `repo:${dir}` : kind);
 function findTab(kind, dir) { return tabs.find((t) => t.id === tabId(kind, dir)); }
@@ -115,7 +115,7 @@ function activate(t) {
 }
 
 function closeTab(t) {
-  if (t.kind === 'review') return;
+  if (t.kind === 'home') return;
   const i = tabs.indexOf(t);
   tabs.splice(i, 1);
   t.pane.remove();
@@ -126,7 +126,7 @@ function closeTab(t) {
 function loadTab(t) {
   t.loaded = true; t.stale = false; t.at = Date.now();
   t.pane.textContent = '';
-  const fn = { review: renderReview, branches: renderBranches, settings: renderSettings, repo: renderRepo }[t.kind];
+  const fn = { home: renderHome, review: renderReview, branches: renderBranches, settings: renderSettings, repo: renderRepo }[t.kind];
   return Promise.resolve().then(() => fn(t.pane, t)).catch((e) => { t.pane.append(h('div', { class: 'err' }, e.message)); });
 }
 
@@ -160,7 +160,7 @@ function drawTabs() {
       } },
       h('span', { class: 'tname' }, label), n ? h('span', { class: 'badge' }, n) : null,
       repo && repo.files && repo.files.length ? h('span', { class: 'dot', title: `${repo.files.length} alteração(ões)` }) : null,
-      t.kind === 'review' ? null : h('button', { type: 'button', class: 'x', title: 'Fechar aba', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, '×')));
+      t.kind === 'home' ? null : h('button', { type: 'button', class: 'x', title: 'Fechar aba', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, '×')));
   }
 }
 
@@ -181,7 +181,11 @@ document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () 
 $('reload').addEventListener('click', () => loadRepos());
 devflow.on('nav', (v) => go(v));
 devflow.on('update', (u) => { state.upd = u; drawUpdate(); });
-devflow.on('inbox', (b) => { state.inbox = b; updateBadge(); const t = findTab('review'); if (t && t.loaded) loadTab(t); });
+devflow.on('inbox', (b) => {
+  state.inbox = b; updateBadge();
+  const t = findTab('review'); if (t && t.loaded) loadTab(t);
+  const hm = findTab('home'); if (hm && hm.drawInbox) hm.drawInbox();
+});
 window.addEventListener('focus', () => {
   const t = tabs.find((x) => x.id === state.tab);
   if (t && t.refresh && Date.now() - (t.at || 0) > 20000) t.refresh(['head', 'current', 'changes'], { prs: false });
@@ -215,6 +219,200 @@ function renderRepoList() {
       h('div', { class: 'rname' }, h('span', null, r.name), r.files && r.files.length ? h('span', { class: 'dot', title: `${r.files.length} alteração(ões)` }) : null),
       h('div', { class: 'rbranch mono' }, r.error ? 'erro ao ler' : (r.branch || '(sem branch)'))));
   }
+}
+
+// ---------- Início (dashboard) ----------
+// What to do now and how the work is going. The PR cards use the inbox the app already checks in the
+// background; the branch cards read the repositories once (one gh call per repository).
+
+const PR_STATE = (p) => {
+  if (p.draft) return h('span', { class: 'muted' }, 'rascunho');
+  if (p.conflict) return h('span', { class: 'bad' }, 'com conflito');
+  if (p.checks === 'fail') return h('span', { class: 'bad' }, 'checks falhando');
+  if (p.decision === 'CHANGES_REQUESTED') return h('span', { class: 'bad' }, 'mudanças pedidas');
+  if (p.decision === 'APPROVED') return h('span', { class: 'ok' }, 'aprovado');
+  return h('span', { class: 'warn' }, 'faltam aprovações');
+};
+const stageOf = (b) => (b.prs.some((p) => p.state === 'OPEN') ? 'open' : b.prs.some((p) => p.state === 'MERGED') ? 'merged' : 'nopr');
+
+async function renderHome(main, t) {
+  const kpis = h('div', { class: 'kpis' });
+  const when = h('span', { class: 'muted' });
+  const card = (title, hint) => {
+    const body = h('div');
+    const count = h('span', { class: 'pill' });
+    const more = h('span');
+    const el = h('div', { class: 'card dcard' }, h('div', { class: 'row' }, h('strong', null, title), count, h('span', { class: 'spacer' }), more), hint ? h('div', { class: 'hint' }, hint) : null, body);
+    return { el, body, count, more };
+  };
+  const C = {
+    review: card('Para eu revisar', 'PRs da TechLins com revisão pedida a você, os mais antigos primeiro.'),
+    mine: card('Meus PRs abertos'),
+    work: card('Em andamento', 'Suas branches feature/fix/hotfix neste computador, por issue.'),
+    close: card('Prontas para fechar', 'Os PRs já tiveram merge: apague a branch deste computador.'),
+    attn: card('Atenção'),
+    jira: card('Minhas issues no Jira', 'Abertas e atribuídas a você.'),
+  };
+  C.jira.el.hidden = true;
+  let work = null;
+  const spin = (c, text) => c.body.replaceChildren(h('div', { class: 'hint' }, h('span', { class: 'spin' }), ` ${text}`));
+  const empty = (c, text) => c.body.replaceChildren(h('div', { class: 'empty small' }, text));
+  const seeAll = (c, n, shown, fn) => { c.more.replaceChildren(n > shown ? h('a', { onclick: fn }, `ver todos (${n})`) : n ? h('a', { onclick: fn }, 'abrir') : ''); };
+  const tile = (n, label, el, tone) => h('div', { class: `kpi ${n ? tone : ''}`, onclick: () => el.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, h('b', null, n), h('span', null, label));
+
+  function drawKpis() {
+    const b = state.inbox;
+    const issues = work ? new Set(work.branches.filter((x) => stageOf(x) !== 'merged').map((x) => x.key)).size : 0;
+    const ready = work ? work.branches.filter((x) => stageOf(x) === 'merged').length : 0;
+    kpis.replaceChildren(
+      tile(b ? b.toReview.length : '…', 'para revisar', C.review.el, 'warn'),
+      tile(b ? b.mine.length : '…', 'PRs meus abertos', C.mine.el, ''),
+      tile(work ? issues : '…', 'issues em andamento', C.work.el, ''),
+      tile(work ? ready : '…', 'prontas para fechar', C.close.el, 'ok'),
+      tile(work ? attnItems().length : '…', 'pedem atenção', C.attn.el, 'bad'));
+    when.textContent = work && work.at ? `atualizado ${age(work.at) === '1 min' ? 'agora' : `há ${age(work.at)}`}` : '';
+  }
+
+  function drawReview() {
+    const b = state.inbox;
+    if (!b) { spin(C.review, 'Procurando PRs...'); return; }
+    const list = [...b.toReview].sort((x, y) => Date.parse(x.createdAt) - Date.parse(y.createdAt));
+    C.review.count.textContent = list.length;
+    seeAll(C.review, list.length, 5, () => go('review'));
+    if (b.error) { C.review.body.replaceChildren(h('div', { class: 'err' }, b.error)); return; }
+    if (!list.length) { empty(C.review, 'Ninguém está esperando a sua revisão.'); return; }
+    C.review.body.replaceChildren(...list.slice(0, 5).map((p) => h('div', { class: 'ditem' },
+      h('span', { class: 'mono muted' }, p.repoName), h('span', { class: 'grow' }, ext(p.url, `#${p.number} ${p.title}`)),
+      h('span', { class: 'muted' }, p.author ? `@${p.author}` : ''), h('span', { class: 'warn', title: 'esperando há' }, age(p.createdAt)))));
+  }
+
+  function drawMine() {
+    const b = state.inbox;
+    if (!b) { spin(C.mine, 'Procurando PRs...'); return; }
+    C.mine.count.textContent = b.mine.length;
+    seeAll(C.mine, b.mine.length, 5, () => go('review'));
+    if (!b.mine.length) { empty(C.mine, 'Você não tem PRs abertos.'); return; }
+    // Problems first: conflict, failing checks, changes requested.
+    const rank = (p) => (p.conflict ? 0 : p.checks === 'fail' ? 1 : p.decision === 'CHANGES_REQUESTED' ? 2 : p.decision === 'APPROVED' ? 4 : 3);
+    const list = [...b.mine].sort((x, y) => rank(x) - rank(y));
+    C.mine.body.replaceChildren(...list.slice(0, 5).map((p) => h('div', { class: 'ditem' },
+      h('span', { class: 'mono muted' }, p.repoName), h('span', { class: 'grow' }, ext(p.url, `#${p.number} ${p.title}`)),
+      h('span', { class: 'muted' }, `→ ${p.base}`), PR_STATE(p))));
+  }
+
+  function drawWork() {
+    if (!work) { spin(C.work, 'Lendo as branches...'); return; }
+    if (work.error) { C.work.body.replaceChildren(h('div', { class: 'err' }, work.error)); return; }
+    const active = work.branches.filter((x) => stageOf(x) !== 'merged');
+    const byKey = new Map();
+    for (const x of active) { if (!byKey.has(x.key)) byKey.set(x.key, []); byKey.get(x.key).push(x); }
+    C.work.count.textContent = byKey.size;
+    seeAll(C.work, byKey.size, 5, () => go('branches'));
+    if (!byKey.size) { empty(C.work, 'Nenhuma branch em andamento. Comece uma pelo Jira ou pela tela do repositório.'); return; }
+    C.work.body.replaceChildren(...[...byKey.entries()].slice(0, 5).map(([key, rows]) => h('div', { class: 'ditem col' },
+      h('div', { class: 'row' }, h('span', { class: `pill ${rows[0].kind}` }, KIND_LABEL[rows[0].kind]), jiraLink(key), h('span', { class: 'mono muted grow' }, rows[0].slug.replace(/-/g, ' '))),
+      ...rows.map((x) => {
+        const bits = [];
+        if (x.current) bits.push(h('span', { class: 'ok' }, 'atual'));
+        if (x.dirty && x.current) bits.push(h('span', { class: 'bad' }, `${x.dirty} sem commit`));
+        if (x.ahead) bits.push(h('span', { class: 'warn' }, `${x.ahead} para enviar`));
+        if (!x.remote) bits.push(h('span', { class: 'warn' }, 'não publicada'));
+        if (stageOf(x) === 'nopr') bits.push(h('span', { class: 'muted' }, 'sem PR ainda'));
+        x.prs.filter((p) => p.state === 'OPEN').forEach((p) => bits.push(prPill({ ...p, baseRefName: p.baseRefName })));
+        return h('div', { class: 'row sub-row' }, h('a', { onclick: () => go('repo', x.dir) }, x.repo), bits.map((y, j) => [j ? ' · ' : ' ', y]));
+      }))));
+  }
+
+  function drawClose() {
+    if (!work) { spin(C.close, 'Lendo as branches...'); return; }
+    const ready = work.branches.filter((x) => stageOf(x) === 'merged');
+    C.close.count.textContent = ready.length;
+    seeAll(C.close, 0, 0, null);
+    if (!ready.length) { empty(C.close, 'Nada para fechar.'); return; }
+    C.close.body.replaceChildren(...ready.map((x) => {
+      const row = h('div', { class: 'ditem' }, h('span', { class: 'mono grow' }, x.branch), h('a', { onclick: () => go('repo', x.dir) }, x.repo),
+        h('button', { class: 'btn', 'data-busy': 'Fechando...', title: x.current ? 'É a branch atual: o DevFlow volta para a main e apaga a branch' : 'Apaga a branch deste computador', onclick: (e) => busy(e.currentTarget, async () => {
+          const r = await call('flow:close', { dir: x.dir, branch: x.branch });
+          toast(r.note);
+          work.branches = work.branches.filter((y) => y !== x);
+          row.classList.add('gone');
+          setTimeout(() => { row.remove(); C.close.count.textContent = work.branches.filter((y) => stageOf(y) === 'merged').length; if (!C.close.body.children.length) empty(C.close, 'Nada para fechar.'); }, 250);
+          drawKpis();
+          refreshRepoTab(x.dir); markStale('branches');
+          if (x.current) loadRepos();
+        }) }, 'Fechar'));
+      return row;
+    }));
+  }
+
+  function attnItems() {
+    const out = [];
+    if (state.gh && !state.gh.loggedIn) out.push({ text: 'GitHub sem login: rode gh auth login no terminal.', go: () => go('settings') });
+    if (state.upd && state.upd.available) out.push({ text: `DevFlow ${state.upd.latest} disponível.`, go: () => go('settings') });
+    for (const a of (work && work.attention) || []) out.push({ text: `${a.repo}: ${a.text}`, go: () => go('repo', a.dir), kind: a.kind });
+    for (const r of state.repos.filter((x) => x.error)) out.push({ text: `${r.name}: ${r.error}`, go: () => go('repo', r.dir) });
+    return out;
+  }
+  function drawAttn() {
+    if (!work) { spin(C.attn, 'Conferindo os repositórios...'); return; }
+    const items = attnItems();
+    C.attn.count.textContent = items.length;
+    if (!items.length) { empty(C.attn, 'Tudo em dia.'); return; }
+    C.attn.body.replaceChildren(...items.map((x) => h('div', { class: 'ditem' }, h('span', { class: x.kind === 'conflict' ? 'bad' : 'warn' }, '●'), h('a', { class: 'grow', onclick: x.go }, x.text))));
+  }
+
+  // Jira (only with the token): the project comes from the dev's branches.
+  async function drawJira() {
+    let auth;
+    try { auth = await call('jira:auth'); } catch { auth = null; }
+    if (!auth || !auth.hasToken) { C.jira.el.hidden = true; return; }
+    const keys = (work ? work.branches.map((x) => x.key) : []).concat(state.repos.map((r) => r.flow && r.flow.key).filter(Boolean));
+    const count = {};
+    keys.forEach((k) => { const p = k.split('-')[0]; count[p] = (count[p] || 0) + 1; });
+    const project = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    if (!project) { C.jira.el.hidden = true; return; }
+    C.jira.el.hidden = false;
+    C.jira.el.classList.add('loading');
+    let list;
+    try { list = await call('jira:search', project); } catch (e) { C.jira.body.replaceChildren(h('div', { class: 'err' }, e.message)); return; } finally { C.jira.el.classList.remove('loading'); }
+    C.jira.count.textContent = list.length;
+    if (!list.length) { empty(C.jira, `Nenhuma issue aberta sua em ${project}.`); return; }
+    const byStatus = new Map();
+    list.forEach((i) => { if (!byStatus.has(i.status)) byStatus.set(i.status, []); byStatus.get(i.status).push(i); });
+    const started = new Set(work ? work.branches.map((x) => x.key) : []);
+    const repoFor = () => state.repos.find((r) => r.dir === (tabs.find((x) => x.kind === 'repo') || {}).dir) || state.repos[0];
+    C.jira.body.replaceChildren(...[...byStatus.entries()].map(([st, items]) => h('div', null, h('div', { class: 'hint', style: 'margin-top:8px' }, st),
+      ...items.map((i) => h('div', { class: 'ditem' }, jiraLink(i.key), h('span', { class: 'grow' }, i.summary), h('span', { class: 'muted' }, i.type),
+        started.has(i.key) ? h('span', { class: 'ok' }, 'em andamento')
+          : repoFor() ? h('button', { class: 'btn', title: i.branch ? `Branch: ${i.branch}` : 'Sem campo Branch: o DevFlow monta pelo id e o título', onclick: () => startDialog(i.branchKind || (/bug/i.test(i.type) ? 'fix' : 'feature'), repoFor(), i.branch || i.key) }, 'Iniciar') : null)))));
+  }
+
+  const drawAll = () => { drawKpis(); drawReview(); drawMine(); drawWork(); drawClose(); drawAttn(); };
+  const reload = async (withInbox) => {
+    const cards = [C.work, C.close, C.attn].concat(withInbox ? [C.review, C.mine] : []);
+    cards.forEach((c) => c.el.classList.add('loading'));
+    const jobs = [call('dash:work').then((w) => { work = w; }, (e) => { work = { error: e.message, branches: [], attention: [] }; })];
+    if (withInbox) jobs.push(call('inbox:check').then((b) => { state.inbox = b; updateBadge(); }, () => {}));
+    await Promise.all(jobs);
+    cards.forEach((c) => c.el.classList.remove('loading'));
+    t.at = Date.now();
+    drawAll();
+    drawJira();
+  };
+  t.reload = () => reload(false);
+  t.drawInbox = () => { drawKpis(); drawReview(); drawMine(); };
+  main.append(h('div', { class: 'row' }, h('h1', null, 'Início'), h('span', { class: 'spacer' }), when,
+    h('button', { class: 'btn', title: 'Lê de novo os repositórios e os PRs', 'data-busy': 'Atualizando...', onclick: (e) => busy(e.currentTarget, () => reload(true)) }, '↻ Atualizar')),
+  h('div', { class: 'sub' }, 'O que fazer agora e como está o seu trabalho na TechLins.'), kpis,
+  h('div', { class: 'dgrid' }, C.review.el, C.mine.el, C.work.el, C.close.el, C.attn.el, C.jira.el));
+  drawAll();
+  // Updates by itself on the interval of Configurações, only while this tab is on screen.
+  clearInterval(t.timer);
+  t.timer = setInterval(() => {
+    if (state.tab === t.id && document.hasFocus() && Date.now() - (t.at || 0) > ((state.cfg && state.cfg.checkEveryMin) || 3) * 60000) reload(false);
+    else drawKpis();
+  }, 30000);
+  await reload(false);
 }
 
 // ---------- Revisar PRs ----------
@@ -932,13 +1130,13 @@ async function renderSettings(main) {
   updateBadge();
   call('github:check').then((g) => { state.gh = g; $('who').textContent = g.loggedIn ? `@${g.login}` : 'GitHub sem login'; if (!g.loggedIn) go('settings'); });
   await loadRepos();
-  // Same order as the last time (the dev can drag the tabs); Revisar PRs is always there.
+  // Same order as the last time (the dev can drag the tabs); Início is always there.
   for (const x of (saved && saved.list) || []) {
     if (!TAB_TITLE[x.kind] && x.kind !== 'repo') continue;
     if (x.kind === 'repo' && !state.repos.some((r) => r.dir === x.dir)) continue;
     openTab(x.kind, x.dir, { focus: false });
   }
-  if (!findTab('review')) { openTab('review', null, { focus: false }); tabs.unshift(tabs.pop()); drawTabs(); }
+  if (!findTab('home')) { openTab('home', null, { focus: false }); tabs.unshift(tabs.pop()); drawTabs(); }
   if (!(state.cfg.folders && state.cfg.folders.length)) { go('settings'); return; }
-  activate(tabs.find((t) => saved && t.id === saved.active) || tabs[0]);
+  activate(tabs.find((t) => saved && t.id === saved.active) || findTab('home'));
 })();

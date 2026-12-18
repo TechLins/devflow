@@ -11,7 +11,7 @@ const out = (x) => { process.stdout.write(typeof x === 'string' ? x : JSON.strin
 
 if (args[0] === 'pr' && args[1] === 'list') {
   const head = opt('--head');
-  out(read().prs.filter((p) => p.repo === opt('-R') && p.headRefName === head));
+  out(read().prs.filter((p) => p.repo === opt('-R') && (!head || p.headRefName === head)));
 }
 if (args[0] === 'pr' && args[1] === 'create') {
   const d = read();

@@ -20,6 +20,7 @@ const github = require('./core/github');
 const updater = require('./core/updater');
 const jira = require('./core/jira');
 const ai = require('./core/ai');
+const dash = require('./core/dash');
 const secret = require('./core/secret');
 
 // Where the new versions are published (Releases). Read through the dev's gh login.
@@ -269,6 +270,7 @@ const handlers = {
     return out;
   },
   'flow:commit': ({ dir, fields, files }) => flow.commit(dir, fields, files),
+  'dash:work': () => dash.work(cfg()),
   'ai:suggest': async ({ dir, files, branch }) => ai.suggest(dir, { command: cfg().aiCommand, files, branch, id: dir }),
   'ai:cancel': (dir) => ai.cancel(dir),
   'flow:push': (arg) => (typeof arg === 'string' ? flow.push(arg, cfg()) : flow.push(arg.dir, cfg(), arg.branch)),

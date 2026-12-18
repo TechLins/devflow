@@ -109,3 +109,18 @@ textarea { min-height: 60px; resize: vertical; }
 .tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
 .tab.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
 .gone { opacity: 0; transition: opacity .25s; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 4px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; cursor: pointer; display: flex; flex-direction: column; }
+.kpi:hover { border-color: var(--muted); }
+.kpi b { font-size: 26px; line-height: 1.1; }
+.kpi span { color: var(--muted); font-size: 12px; }
+.kpi.warn b { color: var(--yellow); } .kpi.ok b { color: var(--green); } .kpi.bad b { color: var(--red); }
+.dgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(440px, 1fr)); gap: 14px; margin-top: 14px; align-items: start; }
+.dgrid > .card { margin-top: 0; min-width: 0; }
+.dcard .pill { margin-left: 2px; }
+.ditem { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); min-width: 0; }
+.dcard .hint + div > .ditem:first-child, .dcard .row + div > .ditem:first-child { border-top: none; }
+.ditem.col { flex-direction: column; align-items: stretch; gap: 4px; }
+.ditem .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-row { padding-left: 14px; font-size: 13px; }
+.empty.small { padding: 10px 0; }

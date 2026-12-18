@@ -2,7 +2,7 @@
 
 App de desktop (Windows, macOS e Linux) para os devs seguirem o fluxo de branches do time sem decorar comandos: Git Flow adaptado, em que **finalizar abre PR em vez de fazer merge**. O merge continua sendo do PO no GitHub.
 
-> Versão 0.5.9, em teste com o time. Repositório privado da TechLins.
+> Versão 0.6.0, em teste com o time. Repositório privado da TechLins.
 
 Exclusivo da TechLins: só lista repositórios com remoto em `github.com/TechLins/*` e só busca PRs da organização TechLins (constante `githubOrg` no package.json). Iniciar e Finalizar recusam repositórios de fora.
 

@@ -157,3 +157,16 @@ test('the PR inbox searches only the organization', async () => {
 test('never pushes straight to main or develop', async () => {
   await assert.rejects(flow.push(clone, cfg), /PR/);
 });
+
+test('Início: lists my flow branches with their PRs, one gh call per repository', async () => {
+  const dash = require('../core/dash');
+  const data = await dash.work({ ...cfg, folders: [tmp], org: 'acme' });
+  assert.ok(data.branches.length, 'has branches');
+  for (const b of data.branches) {
+    assert.strictEqual(b.repo, 'api');
+    assert.ok(['open', 'merged', 'nopr'].includes(dash.stage(b)));
+    b.prs.forEach((p) => assert.strictEqual(p.headRefName, b.branch));
+  }
+  assert.ok(data.branches.some((b) => dash.stage(b) === 'merged'), 'a merged branch is ready to close');
+  assert.ok(Array.isArray(data.attention));
+});
