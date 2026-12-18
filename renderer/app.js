@@ -21,10 +21,15 @@ function h(tag, attrs, ...kids) {
   return el;
 }
 
-async function call(name, arg) {
-  const r = await devflow.call(name, arg);
-  if (!r.ok) throw new Error(r.error);
-  return r.data;
+// Reads that many cards may ask at the same time share one request (no duplicate git/gh calls in parallel).
+const inflight = new Map();
+const SHARED = new Set(['repo:status', 'repo:branches', 'branch:state', 'branches:all', 'repos:list', 'branch:list']);
+function call(name, arg) {
+  const key = SHARED.has(name) ? `${name} ${JSON.stringify(arg === undefined ? null : arg)}` : null;
+  if (key && inflight.has(key)) return inflight.get(key);
+  const p = devflow.call(name, arg).then((r) => { if (!r.ok) throw new Error(r.error); return r.data; });
+  if (key) { inflight.set(key, p); p.then(() => inflight.delete(key), () => inflight.delete(key)); }
+  return p;
 }
 
 let toastTimer;
@@ -78,35 +83,96 @@ function openModal(...kids) { const d = $('dialog'); d.textContent = ''; d.appen
 $('modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
-// ---------- navigation ----------
+// ---------- tabs ----------
+// Every page is a tab with its own DOM and data: switching tabs never asks git or GitHub again.
+// Data is read when a tab opens for the first time, on "Atualizar", after an action in it, or when the
+// window comes back to the front (only the visible repository, at most every 20 s).
 
-function go(view, dir) {
-  state.view = view;
-  state.dir = dir || null;
-  document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-  renderRepoList();
-  render();
+const TAB_TITLE = { review: 'Revisar PRs', branches: 'Branches', settings: 'Configurações' };
+const tabs = [];
+const tabId = (kind, dir) => (kind === 'repo' ? `repo:${dir}` : kind);
+function findTab(kind, dir) { return tabs.find((t) => t.id === tabId(kind, dir)); }
+function saveTabs() { localStorage.setItem('tabs', JSON.stringify({ list: tabs.map((t) => ({ kind: t.kind, dir: t.dir })), active: state.tab })); }
+
+function openTab(kind, dir, opts = {}) {
+  let t = findTab(kind, dir);
+  if (!t) {
+    t = { id: tabId(kind, dir), kind, dir: dir || null, pane: h('div', { class: 'pane', hidden: true }), loaded: false };
+    tabs.push(t);
+    main.append(t.pane);
+  }
+  if (opts.focus === false) { drawTabs(); saveTabs(); } else activate(t);
+  return t;
 }
+
+function activate(t) {
+  state.tab = t.id; state.view = t.kind; state.dir = t.dir;
+  for (const x of tabs) x.pane.hidden = x !== t;
+  document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('on', b.dataset.view === t.kind));
+  if (!t.loaded) loadTab(t);
+  else if (t.stale) { t.stale = false; if (t.reload) t.reload(); else loadTab(t); }
+  drawTabs(); renderRepoList(); saveTabs();
+}
+
+function closeTab(t) {
+  if (t.kind === 'review') return;
+  const i = tabs.indexOf(t);
+  tabs.splice(i, 1);
+  t.pane.remove();
+  if (state.tab === t.id) activate(tabs[Math.max(0, i - 1)]); else { drawTabs(); saveTabs(); }
+}
+
+// Draws the whole page of a tab (first open, or the page's own "Atualizar").
+function loadTab(t) {
+  t.loaded = true; t.stale = false; t.at = Date.now();
+  t.pane.textContent = '';
+  const fn = { review: renderReview, branches: renderBranches, settings: renderSettings, repo: renderRepo }[t.kind];
+  return Promise.resolve().then(() => fn(t.pane, t)).catch((e) => { t.pane.append(h('div', { class: 'err' }, e.message)); });
+}
+
+function drawTabs() {
+  const bar = $('tabbar');
+  bar.textContent = '';
+  for (const t of tabs) {
+    const repo = t.kind === 'repo' ? state.repos.find((r) => r.dir === t.dir) : null;
+    const label = repo ? repo.name : t.dir ? t.dir.split(/[\\/]/).pop() : TAB_TITLE[t.kind];
+    const n = t.kind === 'review' && state.inbox && state.inbox.count;
+    bar.append(h('div', { class: `tab${state.tab === t.id ? ' on' : ''}`, title: t.dir || label, onclick: () => activate(t), onauxclick: (e) => { if (e.button === 1) closeTab(t); } },
+      h('span', { class: 'tname' }, label), n ? h('span', { class: 'badge' }, n) : null,
+      repo && repo.files && repo.files.length ? h('span', { class: 'dot', title: `${repo.files.length} alteração(ões)` }) : null,
+      t.kind === 'review' ? null : h('button', { type: 'button', class: 'x', title: 'Fechar aba', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, '×')));
+  }
+}
+
+// Opens (or focuses) the tab of a page.
+function go(view, dir) { openTab(view, dir); }
+// Draws the active page again (its "Atualizar" button).
+function render() { const t = tabs.find((x) => x.id === state.tab); if (t) loadTab(t); }
+// A page whose data changed elsewhere updates its cards now if visible, or when it is shown again.
+function touch(t) {
+  if (!t || !t.loaded) return;
+  if (state.tab !== t.id) { t.stale = true; return; }
+  if (t.reload) t.reload(); else loadTab(t);
+}
+function markStale(kind) { tabs.filter((x) => x.kind === kind).forEach(touch); }
+function refreshRepoTab(dir) { touch(findTab('repo', dir)); }
+
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
 $('reload').addEventListener('click', () => loadRepos());
 devflow.on('nav', (v) => go(v));
 devflow.on('update', (u) => { state.upd = u; drawUpdate(); });
-devflow.on('inbox', (b) => { state.inbox = b; updateBadge(); if (state.view === 'review') render(); });
+devflow.on('inbox', (b) => { state.inbox = b; updateBadge(); const t = findTab('review'); if (t && t.loaded) loadTab(t); });
+window.addEventListener('focus', () => {
+  const t = tabs.find((x) => x.id === state.tab);
+  if (t && t.refresh && Date.now() - (t.at || 0) > 20000) t.refresh(['head', 'current', 'changes'], { prs: false });
+});
 
 function updateBadge() {
   const n = state.inbox && state.inbox.count ? state.inbox.count : 0;
   $('nbadge').hidden = !n;
   $('nbadge').textContent = n;
   document.title = n ? `(${n}) DevFlow` : 'DevFlow';
-}
-
-function render() {
-  main.textContent = '';
-  if (state.view === 'review') return renderReview();
-  if (state.view === 'settings') return renderSettings();
-  if (state.view === 'repo') return renderRepo();
-  if (state.view === 'branches') return renderBranches();
-  return undefined;
+  drawTabs();
 }
 
 // ---------- repositories list ----------
@@ -114,7 +180,7 @@ function render() {
 async function loadRepos() {
   try { state.repos = await call('repos:list'); } catch (e) { toast(e.message, true); state.repos = []; }
   renderRepoList();
-  if (state.view === 'repo') render();
+  drawTabs();
 }
 
 function renderRepoList() {
@@ -133,7 +199,7 @@ function renderRepoList() {
 
 // ---------- Revisar PRs ----------
 
-function renderReview() {
+function renderReview(main) {
   const b = state.inbox;
   const refresh = h('button', { class: 'btn', 'data-busy': 'Verificando...', onclick: (e) => busy(e.currentTarget, async () => { state.inbox = await call('inbox:check'); updateBadge(); render(); }) }, 'Verificar agora');
   main.append(h('div', { class: 'row' }, h('h1', null, 'Revisar PRs'), h('span', { class: 'spacer' }), refresh));
@@ -171,87 +237,114 @@ const KIND_HELP = {
 const baseOf = (kind) => { const c = state.cfg || {}; return kind === 'fix' ? (c.develop || 'develop') : (c.main || 'main'); };
 const targetsOf = (kind) => { const c = state.cfg || {}; return kind === 'hotfix' ? (c.main || 'main') : (c.develop || 'develop'); };
 
-async function renderRepo() {
-  const repo = state.repos.find((r) => r.dir === state.dir);
-  if (!repo) { go('review'); return; }
-  let s;
-  try { s = await call('repo:status', repo.dir); } catch (e) { main.append(h('div', { class: 'err' }, e.message)); return; }
-  Object.assign(repo, s);
-  renderRepoList();
-  if (state.view !== 'repo' || state.dir !== repo.dir) return;
-  main.textContent = '';
+async function renderRepo(main, t) {
+  const repo = state.repos.find((r) => r.dir === t.dir);
+  if (!repo) { main.append(h('div', { class: 'err' }, `Repositório não encontrado: ${t.dir}. Confira as pastas em Configurações.`)); return; }
   const c = state.cfg || {};
-  const refresh = () => render();
-
-  // Header
-  const fetchBtn = h('button', { class: 'btn', 'data-busy': 'Buscando...', onclick: (e) => busy(e.currentTarget, async () => { await call('repo:fetch', repo.dir); toast('Novidades do GitHub buscadas.'); refresh(); }) }, 'Buscar do GitHub');
-  main.append(h('div', { class: 'row' }, h('h1', null, repo.name), h('span', { class: 'spacer' }), fetchBtn,
-    h('button', { class: 'btn', onclick: () => call('repo:open', repo.dir) }, 'Pasta'),
-    h('button', { class: 'btn', onclick: () => call('repo:terminal', repo.dir).catch((e) => toast(e.message, true)) }, 'Terminal'),
-    h('button', { class: 'btn', onclick: () => call('repo:code', repo.dir).catch((e) => toast(e.message, true)) }, 'VS Code'),
-    repo.full ? h('button', { class: 'btn', onclick: () => call('open:url', `https://github.com/${repo.full}`) }, 'Ver no GitHub') : null));
-  const sync = s.upstream ? `${s.ahead ? `${s.ahead} para enviar` : ''}${s.ahead && s.behind ? ' · ' : ''}${s.behind ? `${s.behind} para baixar` : ''}` || 'em dia com o GitHub' : 'não publicada';
   const mainName = c.main || 'main';
-  main.append(h('div', { class: 'sub row' }, 'Branch atual:', h('span', { class: 'mono' }, s.branch || '(nenhuma)'),
-    s.flow ? h('span', { class: `pill ${s.flow.kind}` }, KIND_LABEL[s.flow.kind]) : null, h('span', { class: 'muted' }, `· ${sync}`),
-    s.behind ? h('button', { class: 'btn', 'data-busy': 'Baixando...', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:pull', repo.dir); toast('Commits baixados.'); refresh(); }) }, `Baixar ${s.behind} commit(s)`) : null,
-    s.branch !== mainName ? h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:switch', { dir: repo.dir, branch: mainName }); refresh(); }) }, `Ir para a ${mainName}`) : null));
+  // Each card has its own slot: an action redraws only the cards it changes.
+  const slots = { head: h('div', { class: 'slot' }, h('div', { class: 'empty' }, h('span', { class: 'spin' }), ' Lendo o repositório...')), current: h('div', { class: 'slot' }), changes: h('div', { class: 'slot' }), mine: h('div', { class: 'slot' }) };
+  let s = null;
+  let prs = null;
+  let prsOf = '';
 
-  // Start
-  main.append(section('start', [h('strong', null, 'Iniciar'), h('span', { class: 'hint' }, 'Feature e hotfix saem da main; fix sai da develop. A branch é publicada no GitHub.')], { open: true },
-    h('div', { class: 'row' }, ['feature', 'fix', 'hotfix'].map((k) =>
-      h('button', { class: 'btn kind', onclick: () => startDialog(k, repo) }, `Iniciar ${KIND_LABEL[k]}`)))));
+  const refresh = async (parts = ['head', 'current', 'changes'], opts = {}) => {
+    parts.forEach((p) => slots[p].classList.add('loading'));
+    try {
+      s = await call('repo:status', repo.dir);
+      Object.assign(repo, s);
+      t.at = Date.now();
+      renderRepoList(); drawTabs();
+      if (parts.includes('head')) drawHead();
+      if (parts.includes('current')) drawCurrent(opts.prs !== false || prsOf !== s.branch);
+      if (parts.includes('changes')) drawChanges();
+      if (parts.includes('mine')) drawMine();
+    } catch (e) { toast(e.message, true); } finally { parts.forEach((p) => slots[p].classList.remove('loading')); }
+  };
+  t.refresh = refresh;
+  const all = () => refresh(['head', 'current', 'changes', 'mine']);
+  t.reload = all;
 
-  // Current flow branch
-  if (s.flow) {
+  function drawHead() {
+    const fetchBtn = h('button', { class: 'btn', 'data-busy': 'Buscando...', onclick: (e) => busy(e.currentTarget, async () => { await call('repo:fetch', repo.dir); toast('Novidades do GitHub buscadas.'); await refresh(['head', 'current']); }) }, 'Buscar do GitHub');
+    const sync = s.upstream ? `${s.ahead ? `${s.ahead} para enviar` : ''}${s.ahead && s.behind ? ' · ' : ''}${s.behind ? `${s.behind} para baixar` : ''}` || 'em dia com o GitHub' : 'não publicada';
+    slots.head.replaceChildren(
+      h('div', { class: 'row' }, h('h1', null, repo.name), h('span', { class: 'spacer' }), fetchBtn,
+        h('button', { class: 'btn', title: 'Ler de novo o repositório', 'data-busy': 'Atualizando...', onclick: (e) => busy(e.currentTarget, all) }, '↻'),
+        h('button', { class: 'btn', onclick: () => call('repo:open', repo.dir) }, 'Pasta'),
+        h('button', { class: 'btn', onclick: () => call('repo:terminal', repo.dir).catch((e) => toast(e.message, true)) }, 'Terminal'),
+        h('button', { class: 'btn', onclick: () => call('repo:code', repo.dir).catch((e) => toast(e.message, true)) }, 'VS Code'),
+        repo.full ? h('button', { class: 'btn', onclick: () => call('open:url', `https://github.com/${repo.full}`) }, 'Ver no GitHub') : null),
+      h('div', { class: 'sub row' }, 'Branch atual:', h('span', { class: 'mono' }, s.branch || '(nenhuma)'),
+        s.flow ? h('span', { class: `pill ${s.flow.kind}` }, KIND_LABEL[s.flow.kind]) : null, h('span', { class: 'muted' }, `· ${sync}`),
+        s.behind ? h('button', { class: 'btn', 'data-busy': 'Baixando...', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:pull', repo.dir); toast('Commits baixados.'); await refresh(['head', 'current', 'changes']); }) }, `Baixar ${s.behind} commit(s)`) : null,
+        s.branch !== mainName ? h('button', { class: 'btn', 'data-busy': 'Trocando...', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:switch', { dir: repo.dir, branch: mainName }); await all(); }) }, `Ir para a ${mainName}`) : null));
+  }
+
+  function drawCurrent(fetchPrs) {
+    if (!s.flow) { slots.current.replaceChildren(); return; }
     const targets = targetsOf(s.flow.kind);
-    const prBox = h('div', { class: 'hint' }, h('span', { class: 'spin' }), ' Procurando PRs...');
-    main.append(section('current', [h('strong', null, `${KIND_LABEL[s.flow.kind]} `), jiraLink(s.flow.key), h('span', { class: 'mono muted' }, s.branch)], { open: true },
+    const prBox = h('div', { class: 'hint' });
+    const drawPrs = () => { prBox.textContent = ''; prBox.append(prs && prs.length ? h('div', { class: 'row', style: 'margin-top:8px' }, prs.map(prPill)) : 'Ainda sem PR.'); };
+    slots.current.replaceChildren(section('current', [h('strong', null, `${KIND_LABEL[s.flow.kind]} `), jiraLink(s.flow.key), h('span', { class: 'mono muted' }, s.branch)], { open: true },
       h('div', { class: 'row' },
-        h('button', { class: 'btn', 'data-busy': 'Enviando...', disabled: Boolean(s.files.length), title: s.files.length ? 'Faça o commit antes' : '', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:push', repo.dir); toast('Commits enviados ao GitHub.'); refresh(); }) }, 'Enviar commits'),
-        h('button', { class: 'btn', 'data-busy': 'Atualizando...', disabled: Boolean(s.files.length), onclick: (e) => busy(e.currentTarget, async () => { const r = await call('flow:update', repo.dir); toast(r.note); refresh(); }) }, `Atualizar com a ${baseOf(s.flow.kind)}`),
+        h('button', { class: 'btn', 'data-busy': 'Enviando...', disabled: Boolean(s.files.length), title: s.files.length ? 'Faça o commit antes' : '', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:push', repo.dir); toast('Commits enviados ao GitHub.'); await refresh(['head', 'current'], { prs: false }); }) }, 'Enviar commits'),
+        h('button', { class: 'btn', 'data-busy': 'Atualizando...', disabled: Boolean(s.files.length), onclick: (e) => busy(e.currentTarget, async () => { const r = await call('flow:update', repo.dir); toast(r.note); await refresh(['head', 'current'], { prs: false }); }) }, `Atualizar com a ${baseOf(s.flow.kind)}`),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'btn primary', disabled: Boolean(s.files.length), title: s.files.length ? 'Faça o commit antes' : '', onclick: () => finishDialog(repo, s, targets) }, `Finalizar: abrir PR para ${targets}`)),
+        h('button', { class: 'btn primary', disabled: Boolean(s.files.length), title: s.files.length ? 'Faça o commit antes' : '', onclick: () => finishDialog(repo, s, targets, () => refresh(['head', 'current'])) }, `Finalizar: abrir PR para ${targets}`)),
       h('div', { class: 'hint', style: 'margin-top:8px' }, 'Finalizar não faz merge: abre o PR, e o merge é do PO no corte. Ao mover o card para Pronto para Teste, comente na issue as Notas para o QA e de deploy.'),
       prBox));
+    if (!fetchPrs && prsOf === s.branch) { drawPrs(); return; }
+    prBox.append(h('span', { class: 'spin' }), ' Procurando PRs...');
+    const branch = s.branch;
     call('repo:branches', repo.dir).then((list) => {
-      const mineB = list.find((b) => b.branch === s.branch);
-      prBox.textContent = '';
-      if (!mineB || !mineB.prs.length) { prBox.append('Ainda sem PR.'); return; }
-      prBox.append(h('div', { class: 'row', style: 'margin-top:8px' }, mineB.prs.map(prPill)));
+      const mineB = list.find((b) => b.branch === branch);
+      prs = mineB ? mineB.prs : []; prsOf = branch;
+      drawPrs();
     }).catch(() => { prBox.textContent = ''; });
   }
 
-  // Changes and commit
-  const changes = h('div');
-  main.append(section('changes', h('strong', null, `Alterações (${s.files.length})`), { open: true }, changes));
-  renderChanges(changes, repo, s);
+  function drawChanges() {
+    const box = h('div');
+    const keep = slots.changes.keep ? slots.changes.keep() : null;
+    slots.changes.replaceChildren(section('changes', h('strong', null, `Alterações (${s.files.length})`), { open: true }, box));
+    slots.changes.keep = renderChanges(box, repo, s, keep, (what) => {
+      if (what === 'commit') slots.changes.keep = null;
+      return refresh(['head', 'current', 'changes'], { prs: false });
+    });
+  }
 
-  // My flow branches
-  const mineBox = h('div', null, h('div', { class: 'hint' }, h('span', { class: 'spin' }), ' Lendo...'));
-  let loaded = false;
-  main.append(section('mine', [h('strong', null, 'Minhas branches deste repositório'), h('span', { class: 'hint' }, 'Para ver uma branch em todos os repositórios, use Branches no menu.')], { open: false, onOpen: () => { if (!loaded) { loaded = true; loadMine(); } } }, mineBox));
-  const loadMine = () => call('repo:branches', repo.dir).then((list) => {
-    mineBox.lastChild.remove();
-    if (!list.length) { mineBox.append(h('div', { class: 'empty' }, 'Nenhuma branch feature/, fix/ ou hotfix/ neste computador.')); return; }
-    mineBox.append(h('table', null,
-      h('thead', null, h('tr', null, h('th', null, 'Branch'), h('th', null, 'Jira'), h('th', null, 'PRs'), h('th', null, ''))),
-      h('tbody', null, list.map((b) => {
-        const merged = b.prs.length && b.prs.every((p) => p.state !== 'OPEN') && b.prs.some((p) => p.state === 'MERGED');
-        return h('tr', null,
-          h('td', { class: 'mono' }, b.branch, b.branch === s.branch ? h('span', { class: 'muted' }, ' (atual)') : null),
-          h('td', null, jiraLink(b.key)),
-          h('td', null, b.prs.length ? b.prs.map((p) => h('div', null, prPill(p))) : h('span', { class: 'muted' }, 'sem PR')),
-          h('td', null, h('div', { class: 'row' },
-            b.branch !== s.branch ? h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:switch', { dir: repo.dir, branch: b.branch }); refresh(); }) }, 'Trocar') : null,
-            merged ? h('button', { class: 'btn', title: 'Os PRs já têm merge: volta para a main e apaga a branch deste computador', onclick: (e) => busy(e.currentTarget, async () => { const r = await call('flow:close', { dir: repo.dir, branch: b.branch }); toast(r.note); loadRepos(); }) }, 'Fechar') : null)));
-      }))));
-  }).catch((e) => { mineBox.lastChild.textContent = e.message; });
+  function drawMine() {
+    const mineBox = h('div', null, h('div', { class: 'hint' }, h('span', { class: 'spin' }), ' Lendo...'));
+    const loadMine = () => call('repo:branches', repo.dir).then((list) => {
+      mineBox.textContent = '';
+      if (!list.length) { mineBox.append(h('div', { class: 'empty' }, 'Nenhuma branch feature/, fix/ ou hotfix/ neste computador.')); return; }
+      mineBox.append(h('table', null,
+        h('thead', null, h('tr', null, h('th', null, 'Branch'), h('th', null, 'Jira'), h('th', null, 'PRs'), h('th', null, ''))),
+        h('tbody', null, list.map((b) => {
+          const merged = b.prs.length && b.prs.every((p) => p.state !== 'OPEN') && b.prs.some((p) => p.state === 'MERGED');
+          return h('tr', null,
+            h('td', { class: 'mono' }, b.branch, b.branch === s.branch ? h('span', { class: 'muted' }, ' (atual)') : null),
+            h('td', null, jiraLink(b.key)),
+            h('td', null, b.prs.length ? b.prs.map((p) => h('div', null, prPill(p))) : h('span', { class: 'muted' }, 'sem PR')),
+            h('td', null, h('div', { class: 'row' },
+              b.branch !== s.branch ? h('button', { class: 'btn', 'data-busy': 'Trocando...', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:switch', { dir: repo.dir, branch: b.branch }); await all(); }) }, 'Trocar') : null,
+              merged ? h('button', { class: 'btn', title: 'Os PRs já têm merge: volta para a main e apaga a branch deste computador', 'data-busy': 'Fechando...', onclick: (e) => busy(e.currentTarget, async () => { const r = await call('flow:close', { dir: repo.dir, branch: b.branch }); toast(r.note); await all(); markStale('branches'); }) }, 'Fechar') : null)));
+        }))));
+    }).catch((e) => { mineBox.textContent = e.message; });
+    slots.mine.replaceChildren(section('mine', [h('strong', null, 'Minhas branches deste repositório'), h('span', { class: 'hint' }, 'Para ver uma branch em todos os repositórios, use Branches no menu.')], { open: false, onOpen: loadMine }, mineBox));
+  }
+
+  main.append(slots.head,
+    section('start', [h('strong', null, 'Iniciar'), h('span', { class: 'hint' }, 'Feature e hotfix saem da main; fix sai da develop. A branch é publicada no GitHub.')], { open: true },
+      h('div', { class: 'row' }, ['feature', 'fix', 'hotfix'].map((k) => h('button', { class: 'btn kind', onclick: () => startDialog(k, repo) }, `Iniciar ${KIND_LABEL[k]}`)))),
+    slots.current, slots.changes, slots.mine);
+  await all();
 }
 
-function renderChanges(box, repo, s) {
+function renderChanges(box, repo, s, keep, done) {
   if (!s.files.length) { box.append(h('div', { class: 'empty' }, 'Nenhuma alteração. Edite no seu editor; o DevFlow mostra aqui para o commit.')); return; }
-  const checks = s.files.map((f) => h('input', { type: 'checkbox', checked: true, value: f.path }));
+  const checks = s.files.map((f) => h('input', { type: 'checkbox', checked: !(keep && keep.off.includes(f.path)), value: f.path }));
   box.append(h('div', { class: 'files' }, s.files.map((f, i) =>
     h('label', null, checks[i], h('span', { class: `fstate ${f.state}` }, f.state === '?' ? '+' : f.state), h('span', { class: 'mono' }, f.path)))));
   const selected = () => checks.filter((x) => x.checked).map((x) => x.value);
@@ -261,6 +354,8 @@ function renderChanges(box, repo, s) {
   const scope = h('input', { type: 'text', placeholder: 'ex.: bolao (opcional)' });
   const message = h('input', { type: 'text', placeholder: 'o que mudou, em português' });
   const body = h('textarea', { placeholder: 'Detalhes (opcional)' });
+  // What the dev typed survives a refresh of the card.
+  if (keep) { type.value = keep.type; scope.value = keep.scope; message.value = keep.message; body.value = keep.body; }
   const preview = h('div', { class: 'preview mono' });
   const key = s.flow ? s.flow.key : '';
   const upd = () => {
@@ -274,11 +369,11 @@ function renderChanges(box, repo, s) {
     if (!files.length) throw new Error('Escolha os arquivos.');
     await call('flow:commit', { dir: repo.dir, fields: { type: type.value, scope: scope.value, message: message.value, body: body.value }, files });
     toast('Commit feito. Use "Enviar commits" para mandar ao GitHub.');
-    render();
+    await done('commit');
   }) }, `Commit em ${s.branch || 'HEAD'}`);
   const discardBtn = h('button', { class: 'btn danger', onclick: (e) => busy(e.currentTarget, async () => {
     const r = await call('flow:discard', { dir: repo.dir, files: selected() });
-    if (!r.canceled) { toast('Alterações descartadas.'); render(); }
+    if (!r.canceled) { toast('Alterações descartadas.'); await done('discard'); }
   }) }, 'Descartar selecionados');
   const aiRow = h('div', { class: 'row', style: 'margin-top:12px' });
   box.append(aiRow, h('div', { class: 'form', style: 'margin-top:12px' },
@@ -308,6 +403,7 @@ function renderChanges(box, repo, s) {
     aiRow.append(aiBtn, aiNote);
   } else aiRow.remove();
   box.append(h('div', { class: 'row', style: 'margin-top:12px' }, commitBtn, h('span', { class: 'spacer' }), discardBtn));
+  return () => ({ type: type.value, scope: scope.value, message: message.value, body: body.value, off: checks.filter((x) => !x.checked).map((x) => x.value) });
 }
 
 function startDialog(kind, repo, preset) {
@@ -470,7 +566,8 @@ function startDialog(kind, repo, preset) {
     if (okList.length) toast(okList.map((x) => `${x.dir.split(/[\\/]/).pop()}: ${x.steps.join(' ')}`).join('\n'));
     if (!failed.length) closeModal();
     loadRepos();
-    if (state.view === 'branches') render();
+    markStale('branches');
+    okList.forEach((x) => refreshRepoTab(x.dir));
   }) });
   setKind(kind);
   openModal(
@@ -488,7 +585,7 @@ function startDialog(kind, repo, preset) {
   input.focus();
 }
 
-function finishDialog(repo, s, targets) {
+function finishDialog(repo, s, targets, onDone) {
   const title = h('input', { type: 'text', value: `${s.flow.key} ${s.flow.slug.replace(/-/g, ' ')}`.trim() });
   const draft = h('input', { type: 'checkbox' });
   const out = h('div');
@@ -498,7 +595,8 @@ function finishDialog(repo, s, targets) {
     out.append(h('ul', { class: 'steps' }, r.results.map((x) => h('li', null, x.error ? h('span', { class: 'err' }, `${x.base}: ${x.error}`)
       : h('span', null, `${x.existed ? 'Já existia' : 'Aberto'}: `, ext(x.url, `#${x.number} → ${x.base}`))))));
     btn.hidden = true;
-    render();
+    if (onDone) onDone();
+    markStale('branches');
   }) }, 'Enviar e abrir PR');
   openModal(
     h('h2', null, `Finalizar ${KIND_LABEL[s.flow.kind]}`),
@@ -512,46 +610,67 @@ function finishDialog(repo, s, targets) {
 
 // ---------- Branches: one branch, every repository that has it ----------
 
-async function renderBranches() {
+async function renderBranches(main, t) {
   const filter = h('input', { type: 'text', placeholder: 'filtrar: DJB-123, feature, bolao...', style: 'max-width:320px' });
-  const list = h('div');
+  const list = h('div', { class: 'slot' });
+  let all = [];
+  // Cards stay the same element between reloads: open cards, typed titles and scroll are kept.
+  const cards = new Map();
   const fetchAll = h('button', { class: 'btn', 'data-busy': 'Buscando...', onclick: (e) => busy(e.currentTarget, async () => {
     await Promise.all(state.repos.map((r) => call('repo:fetch', r.dir).catch(() => null)));
     toast('Novidades do GitHub buscadas em todos os repositórios.');
-    render();
+    await reload();
   }) }, 'Buscar do GitHub em todos');
-  main.append(h('div', { class: 'row' }, h('h1', null, 'Branches'), h('span', { class: 'spacer' }), fetchAll, h('button', { class: 'btn', onclick: () => render() }, 'Atualizar')));
-  main.append(h('div', { class: 'sub' }, 'Cada branch do fluxo deste computador, com os repositórios que têm ela. Abra uma branch, marque os repositórios e faça a mesma ação em todos.'));
+  const reload = async () => {
+    list.classList.add('loading');
+    try { all = await call('branches:all'); } catch (e) { toast(e.message, true); return; } finally { list.classList.remove('loading'); }
+    for (const b of all) {
+      const old = cards.get(b.branch);
+      const same = old && old.b.repos.map((r) => r.dir).join('|') === b.repos.map((r) => r.dir).join('|');
+      if (same) { old.b = b; if (old.el.open && old.redraw) old.redraw(); } else cards.set(b.branch, branchCard(b));
+    }
+    for (const k of [...cards.keys()]) if (!all.some((b) => b.branch === k)) cards.delete(k);
+    draw();
+  };
+  main.append(h('div', { class: 'row' }, h('h1', null, 'Branches'), h('span', { class: 'spacer' }), fetchAll, h('button', { class: 'btn', 'data-busy': 'Atualizando...', onclick: (e) => busy(e.currentTarget, reload) }, 'Atualizar')));
+  main.append(h('div', { class: 'sub' }, 'Cada branch do fluxo deste computador, com os repositórios que têm ela. Abra uma branch, marque os repositórios e faça a mesma ação em todos. Clique num repositório para abrir em outra aba.'));
   main.append(h('div', { class: 'row' }, filter), list);
   list.append(h('div', { class: 'empty' }, h('span', { class: 'spin' }), ' Lendo as branches dos repositórios...'));
-  let all;
-  try { all = await call('branches:all'); } catch (e) { list.textContent = ''; list.append(h('div', { class: 'err' }, e.message)); return; }
-  if (state.view !== 'branches') return;
   const draw = () => {
-    list.textContent = '';
     const q = filter.value.trim().toLowerCase();
     const shown = all.filter((b) => !q || b.branch.toLowerCase().includes(q));
-    if (!shown.length) { list.append(h('div', { class: 'empty' }, all.length ? 'Nenhuma branch com esse filtro.' : 'Nenhuma branch feature/, fix/ ou hotfix/ neste computador. Inicie uma pela tela do repositório.')); return; }
-    shown.forEach((b) => list.append(branchCard(b)));
+    if (!shown.length) { list.replaceChildren(h('div', { class: 'empty' }, all.length ? 'Nenhuma branch com esse filtro.' : 'Nenhuma branch feature/, fix/ ou hotfix/ neste computador. Inicie uma pela tela do repositório.')); return; }
+    list.replaceChildren(...shown.map((b) => cards.get(b.branch).el));
   };
   filter.addEventListener('input', draw);
-  draw();
+  t.reload = reload;
+  await reload();
 }
 
+// One branch: a card that reads its repositories only when opened, and redraws only itself.
 function branchCard(b) {
+  const item = { b, el: null, redraw: null };
   const body = h('div', null, h('div', { class: 'hint' }, h('span', { class: 'spin' }), ' Lendo...'));
-  const card = section(`branch:${b.branch}`, [h('span', { class: `pill ${b.kind}` }, KIND_LABEL[b.kind]), h('span', { class: 'mono' }, b.branch), jiraLink(b.key),
-    h('span', { class: 'spacer' }), h('span', { class: 'muted' }, `${b.repos.length} repositório(s): ${b.repos.map((r) => r.name).join(', ')}`)],
-  { open: false, onOpen: () => drawBranch(b, body) }, body);
-  return card;
+  const head = () => [h('span', { class: `pill ${item.b.kind}` }, KIND_LABEL[item.b.kind]), h('span', { class: 'mono' }, item.b.branch), jiraLink(item.b.key),
+    h('span', { class: 'spacer' }), h('span', { class: 'muted' }, `${item.b.repos.length} repositório(s): ${item.b.repos.map((r) => r.name).join(', ')}`)];
+  item.redraw = (note) => {
+    item.el.classList.add('loading');
+    return drawBranch(item, body, note).finally(() => item.el.classList.remove('loading'));
+  };
+  let loaded = false;
+  item.el = section(`branch:${b.branch}`, head(), { open: false, onOpen: () => { if (!loaded) { loaded = true; item.redraw(); } } }, body);
+  item.setHead = () => { const sum = item.el.querySelector('summary'); sum.replaceChildren(h('span', { class: 'chev' }), ...head()); };
+  return item;
 }
 
-async function drawBranch(b, body, note) {
+async function drawBranch(item, body, note) {
+  const b = item.b;
   const states = await Promise.all(b.repos.map((r) => call('branch:state', { dir: r.dir, branch: b.branch }).catch((e) => ({ error: e.message }))));
   body.textContent = '';
   const target = targetsOf(b.kind);
   const rows = b.repos.map((r, i) => ({ r, st: states[i], box: h('input', { type: 'checkbox', checked: true }) }));
-  const refresh = (msg) => { body.textContent = ''; body.append(h('div', { class: 'hint' }, h('span', { class: 'spin' }), ' Lendo...')); drawBranch(b, body, msg); loadRepos(); };
+  // Only this card is drawn again; the open tabs of these repositories update their cards.
+  const refresh = (msg) => { item.redraw(msg); loadRepos(); b.repos.forEach((r) => refreshRepoTab(r.dir)); };
   const situation = (st) => {
     if (st.error) return h('span', { class: 'err' }, st.error);
     const bits = [];
@@ -582,8 +701,9 @@ async function drawBranch(b, body, note) {
     }
     refresh(h('div', { class: 'card' }, h('strong', null, label), h('ul', { class: 'steps' }, lines)));
   };
-  const title = h('input', { type: 'text', value: `${b.key} ${b.slug.replace(/-/g, ' ')}`.trim() });
-  const draft = h('input', { type: 'checkbox' });
+  // The typed PR title survives a redraw of the card.
+  const title = h('input', { type: 'text', value: item.title != null ? item.title : `${b.key} ${b.slug.replace(/-/g, ' ')}`.trim(), oninput: () => { item.title = title.value; } });
+  const draft = h('input', { type: 'checkbox', checked: Boolean(item.draft), onchange: () => { item.draft = draft.checked; } });
   const allMerged = rows.every((x) => x.st.prs && x.st.prs.length && x.st.prs.some((p) => p.state === 'MERGED') && x.st.prs.every((p) => p.state !== 'OPEN'));
   body.append(h('div', { class: 'row', style: 'margin-top:12px' },
     h('button', { class: 'btn', 'data-busy': 'Trocando...', onclick: (e) => busy(e.currentTarget, () => run('Trocar para a branch', async (x) => { await call('flow:switch', { dir: x.r.dir, branch: b.branch }); return 'agora nesta branch'; })) }, 'Trocar para esta branch'),
@@ -606,7 +726,10 @@ async function drawBranch(b, body, note) {
         const res = await call('flow:start', { dirs: [pick.value], kind: b.kind, input: b.branch, description: '', publish: true });
         if (res[0].error) throw new Error(res[0].error);
         toast(res[0].steps.join(' '));
-        render();
+        const r = state.repos.find((x) => x.dir === pick.value);
+        b.repos.push({ dir: pick.value, name: r ? r.name : pick.value, current: true });
+        item.setHead();
+        refresh();
       }) }, 'Criar esta branch nele')));
   }
   if (note) body.append(note);
@@ -636,12 +759,12 @@ function drawUpdate() {
   box.append(h('div', null, h('strong', null, `DevFlow ${u.latest} disponível`)), h('div', { class: 'hint' }, `Você está na ${u.current}.`),
     u.packaged || u.source ? updateButton() : h('div', { class: 'hint' }, 'Rodando pelo código: use git pull e npm install.'),
     h('a', { onclick: () => go('settings') }, 'O que mudou'));
-  if (state.view === 'settings') render();
+  for (const t of tabs) if (t.kind === 'settings' && t.loaded && state.tab !== t.id) t.stale = true;
 }
 
 // ---------- settings ----------
 
-async function renderSettings() {
+async function renderSettings(main) {
   const c = state.cfg || await call('config:get');
   main.append(h('h1', null, 'Configurações'), h('div', { class: 'sub' }, 'Ficam só neste computador.'));
 
@@ -757,8 +880,18 @@ async function renderSettings() {
   try { state.cfg = await call('config:get'); } catch { state.cfg = {}; }
   try { state.inbox = await call('inbox:get'); } catch { /* the app sends it when ready */ }
   call('update:get').then((u) => { state.upd = u; drawUpdate(); }).catch(() => {});
+  // The tabs of the last time (read before opening any tab, which saves the list).
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('tabs') || 'null'); } catch { saved = null; }
+  openTab('review', null, { focus: false });
   updateBadge();
   call('github:check').then((g) => { state.gh = g; $('who').textContent = g.loggedIn ? `@${g.login}` : 'GitHub sem login'; if (!g.loggedIn) go('settings'); });
   await loadRepos();
-  go(state.cfg.folders && state.cfg.folders.length ? 'review' : 'settings');
+  for (const x of (saved && saved.list) || []) {
+    if (x.kind === 'review' || !TAB_TITLE[x.kind] && x.kind !== 'repo') continue;
+    if (x.kind === 'repo' && !state.repos.some((r) => r.dir === x.dir)) continue;
+    openTab(x.kind, x.dir, { focus: false });
+  }
+  if (!(state.cfg.folders && state.cfg.folders.length)) { go('settings'); return; }
+  activate(tabs.find((t) => saved && t.id === saved.active) || tabs[0]);
 })();
