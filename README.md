@@ -6,9 +6,9 @@ App de desktop (Windows, macOS e Linux) para os devs seguirem o fluxo de branche
 
 ## Como instalar
 
-Os devs baixam o instalador e as instruções em **[TechLins/devflow-instalador](https://github.com/TechLins/devflow-instalador)** (só leitura, sem o código). Este repositório é o do desenvolvimento.
+Baixe o instalador do seu sistema em [Releases](https://github.com/TechLins/devflow/releases/latest) e siga o passo a passo em **[INSTALAR.md](INSTALAR.md)** (Windows, macOS e Linux, primeiro uso e como atualizar).
 
-Os instaladores são gerados pelo GitHub Actions (`.github/workflows/instaladores.yml`) a cada tag `v*` enviada, e publicados na Release de mesmo nome do devflow-instalador. O workflow usa o segredo `INSTALADOR_TOKEN` (token fine-grained com Contents: read and write só no devflow-instalador).
+Os instaladores são gerados pelo GitHub Actions (`.github/workflows/instaladores.yml`) a cada tag `v*` enviada, e anexados na Release da tag.
 
 ## O que faz
 
