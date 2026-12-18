@@ -8,7 +8,13 @@ Exclusivo da TechLins: só lista repositórios com remoto em `github.com/TechLin
 
 ## Como instalar
 
-Recomendado, sem instalador `.exe` (o antivírus não bloqueia), no PowerShell:
+Recomendado, sem instalador `.exe` (o antivírus não bloqueia). No Prompt de Comando ou Cmder:
+
+```
+gh repo clone TechLins/devflow "%LOCALAPPDATA%\DevFlow-src" & node "%LOCALAPPDATA%\DevFlow-src\scripts\instalar.js"
+```
+
+No PowerShell:
 
 ```
 gh repo clone TechLins/devflow "$env:LOCALAPPDATA\DevFlow-src"; node "$env:LOCALAPPDATA\DevFlow-src\scripts\instalar.js"

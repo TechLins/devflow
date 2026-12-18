@@ -21,11 +21,25 @@ O DevFlow é o app do time para seguir o fluxo de branches: iniciar e finalizar 
 
 Não usa instalador `.exe`, então o antivírus não bloqueia. Baixa o código da TechLins com o seu login do `gh`, instala as dependências e cria o atalho **DevFlow**.
 
-**Windows** (PowerShell):
+**Windows, no Prompt de Comando (cmd) ou Cmder** (prompt `>` ou `λ`):
+
+```
+gh repo clone TechLins/devflow "%LOCALAPPDATA%\DevFlow-src" & node "%LOCALAPPDATA%\DevFlow-src\scripts\instalar.js"
+```
+
+**Windows, no PowerShell** (prompt `PS C:\...>`):
 
 ```
 gh repo clone TechLins/devflow "$env:LOCALAPPDATA\DevFlow-src"; node "$env:LOCALAPPDATA\DevFlow-src\scripts\instalar.js"
 ```
+
+**Windows, no Git Bash:**
+
+```
+gh repo clone TechLins/devflow "$LOCALAPPDATA/DevFlow-src"; node "$LOCALAPPDATA/DevFlow-src/scripts/instalar.js"
+```
+
+Use a linha do terminal que você tem aberto: cada terminal escreve a pasta de um jeito.
 
 O atalho aparece no menu Iniciar e na área de trabalho.
 
