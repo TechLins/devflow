@@ -130,6 +130,7 @@ function loadTab(t) {
   return Promise.resolve().then(() => fn(t.pane, t)).catch((e) => { t.pane.append(h('div', { class: 'err' }, e.message)); });
 }
 
+let dragging = null;
 function drawTabs() {
   const bar = $('tabbar');
   bar.textContent = '';
@@ -137,7 +138,26 @@ function drawTabs() {
     const repo = t.kind === 'repo' ? state.repos.find((r) => r.dir === t.dir) : null;
     const label = repo ? repo.name : t.dir ? t.dir.split(/[\\/]/).pop() : TAB_TITLE[t.kind];
     const n = t.kind === 'review' && state.inbox && state.inbox.count;
-    bar.append(h('div', { class: `tab${state.tab === t.id ? ' on' : ''}`, title: t.dir || label, onclick: () => activate(t), onauxclick: (e) => { if (e.button === 1) closeTab(t); } },
+    bar.append(h('div', { class: `tab${state.tab === t.id ? ' on' : ''}`, title: t.dir || label, draggable: 'true', onclick: () => activate(t), onauxclick: (e) => { if (e.button === 1) closeTab(t); },
+      ondragstart: (e) => { dragging = t; e.dataTransfer.effectAllowed = 'move'; e.currentTarget.classList.add('dragging'); },
+      ondragend: (e) => { dragging = null; e.currentTarget.classList.remove('dragging'); },
+      ondragover: (e) => {
+        if (!dragging || dragging === t) return;
+        e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+        const r = e.currentTarget.getBoundingClientRect();
+        const after = e.clientX > r.left + r.width / 2;
+        e.currentTarget.classList.toggle('drop-after', after); e.currentTarget.classList.toggle('drop-before', !after);
+      },
+      ondragleave: (e) => e.currentTarget.classList.remove('drop-after', 'drop-before'),
+      ondrop: (e) => {
+        e.preventDefault();
+        if (!dragging || dragging === t) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        tabs.splice(tabs.indexOf(dragging), 1);
+        tabs.splice(tabs.indexOf(t) + (e.clientX > r.left + r.width / 2 ? 1 : 0), 0, dragging);
+        dragging = null;
+        drawTabs(); saveTabs();
+      } },
       h('span', { class: 'tname' }, label), n ? h('span', { class: 'badge' }, n) : null,
       repo && repo.files && repo.files.length ? h('span', { class: 'dot', title: `${repo.files.length} alteração(ões)` }) : null,
       t.kind === 'review' ? null : h('button', { type: 'button', class: 'x', title: 'Fechar aba', onclick: (e) => { e.stopPropagation(); closeTab(t); } }, '×')));
@@ -323,13 +343,24 @@ async function renderRepo(main, t) {
         h('thead', null, h('tr', null, h('th', null, 'Branch'), h('th', null, 'Jira'), h('th', null, 'PRs'), h('th', null, ''))),
         h('tbody', null, list.map((b) => {
           const merged = b.prs.length && b.prs.every((p) => p.state !== 'OPEN') && b.prs.some((p) => p.state === 'MERGED');
-          return h('tr', null,
+          // Closing a branch removes only its row (and redraws the top cards only if it was the current branch).
+          const close = async () => {
+            const r = await call('flow:close', { dir: repo.dir, branch: b.branch });
+            toast(r.note);
+            tr.classList.add('gone');
+            setTimeout(() => tr.remove(), 250);
+            if (b.branch === s.branch) await refresh(['head', 'current', 'changes'], { prs: false });
+            else { repo.branch = s.branch; renderRepoList(); }
+            markStale('branches');
+          };
+          const tr = h('tr', null,
             h('td', { class: 'mono' }, b.branch, b.branch === s.branch ? h('span', { class: 'muted' }, ' (atual)') : null),
             h('td', null, jiraLink(b.key)),
             h('td', null, b.prs.length ? b.prs.map((p) => h('div', null, prPill(p))) : h('span', { class: 'muted' }, 'sem PR')),
             h('td', null, h('div', { class: 'row' },
               b.branch !== s.branch ? h('button', { class: 'btn', 'data-busy': 'Trocando...', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:switch', { dir: repo.dir, branch: b.branch }); await all(); }) }, 'Trocar') : null,
-              merged ? h('button', { class: 'btn', title: 'Os PRs já têm merge: volta para a main e apaga a branch deste computador', 'data-busy': 'Fechando...', onclick: (e) => busy(e.currentTarget, async () => { const r = await call('flow:close', { dir: repo.dir, branch: b.branch }); toast(r.note); await all(); markStale('branches'); }) }, 'Fechar') : null)));
+              merged ? h('button', { class: 'btn', title: 'Os PRs já têm merge: volta para a main e apaga a branch deste computador', 'data-busy': 'Fechando...', onclick: (e) => busy(e.currentTarget, close) }, 'Fechar') : null)));
+          return tr;
         }))));
     }).catch((e) => { mineBox.textContent = e.message; });
     slots.mine.replaceChildren(section('mine', [h('strong', null, 'Minhas branches deste repositório'), h('span', { class: 'hint' }, 'Para ver uma branch em todos os repositórios, use Branches no menu.')], { open: false, onOpen: loadMine }, mineBox));
@@ -709,7 +740,20 @@ async function drawBranch(item, body, note) {
     h('button', { class: 'btn', 'data-busy': 'Trocando...', onclick: (e) => busy(e.currentTarget, () => run('Trocar para a branch', async (x) => { await call('flow:switch', { dir: x.r.dir, branch: b.branch }); return 'agora nesta branch'; })) }, 'Trocar para esta branch'),
     h('button', { class: 'btn', 'data-busy': 'Enviando...', onclick: (e) => busy(e.currentTarget, () => run('Enviar commits', async (x) => { await call('flow:push', { dir: x.r.dir, branch: b.branch }); return 'commits enviados'; })) }, 'Enviar commits'),
     h('span', { class: 'spacer' }),
-    allMerged ? h('button', { class: 'btn', title: 'Os PRs já têm merge: apaga a branch deste computador', 'data-busy': 'Fechando...', onclick: (e) => busy(e.currentTarget, () => run('Fechar', async (x) => (await call('flow:close', { dir: x.r.dir, branch: b.branch })).note)) }, 'Fechar (merge feito)') : null));
+    allMerged ? h('button', { class: 'btn', title: 'Os PRs já têm merge: apaga a branch deste computador', 'data-busy': 'Fechando...', onclick: (e) => busy(e.currentTarget, async () => {
+      const picked = rows.filter((x) => x.box.checked);
+      if (!picked.length) throw new Error('Marque pelo menos um repositório.');
+      const fails = [];
+      for (const x of picked) { try { await call('flow:close', { dir: x.r.dir, branch: b.branch }); } catch (err) { fails.push(`${x.r.name}: ${err.message}`); } }
+      loadRepos();
+      picked.forEach((x) => refreshRepoTab(x.r.dir));
+      if (!fails.length && picked.length === rows.length) { item.el.classList.add('gone'); setTimeout(() => item.el.remove(), 250); toast(`Branch ${b.branch} fechada.`); return; }
+      const closed = picked.filter((x) => !fails.some((f) => f.startsWith(`${x.r.name}:`))).map((x) => x.r.dir);
+      b.repos = b.repos.filter((r) => !closed.includes(r.dir));
+      item.setHead();
+      if (fails.length) toast(fails.join('\n'), true);
+      item.redraw();
+    }) }, 'Fechar (merge feito)') : null));
   body.append(h('div', { class: 'form', style: 'margin-top:12px' }, h('label', null, 'Título do PR'), title, h('label', null, ''), h('label', { class: 'row' }, draft, 'Abrir como rascunho (draft)')));
   body.append(h('div', { class: 'row', style: 'margin-top:10px' },
     h('span', { class: 'hint' }, `Finalizar envia os commits e abre o PR para a ${target} em cada repositório marcado. Não faz merge.`),
@@ -885,15 +929,16 @@ async function renderSettings(main) {
   // The tabs of the last time (read before opening any tab, which saves the list).
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem('tabs') || 'null'); } catch { saved = null; }
-  openTab('review', null, { focus: false });
   updateBadge();
   call('github:check').then((g) => { state.gh = g; $('who').textContent = g.loggedIn ? `@${g.login}` : 'GitHub sem login'; if (!g.loggedIn) go('settings'); });
   await loadRepos();
+  // Same order as the last time (the dev can drag the tabs); Revisar PRs is always there.
   for (const x of (saved && saved.list) || []) {
-    if (x.kind === 'review' || !TAB_TITLE[x.kind] && x.kind !== 'repo') continue;
+    if (!TAB_TITLE[x.kind] && x.kind !== 'repo') continue;
     if (x.kind === 'repo' && !state.repos.some((r) => r.dir === x.dir)) continue;
     openTab(x.kind, x.dir, { focus: false });
   }
+  if (!findTab('review')) { openTab('review', null, { focus: false }); tabs.unshift(tabs.pop()); drawTabs(); }
   if (!(state.cfg.folders && state.cfg.folders.length)) { go('settings'); return; }
   activate(tabs.find((t) => saved && t.id === saved.active) || tabs[0]);
 })();
