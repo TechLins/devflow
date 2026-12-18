@@ -289,6 +289,17 @@ async function close(dir, branch, cfg) {
   return { note: `Branch ${branch} apagada deste computador. Os PRs já tinham merge.` };
 }
 
+// "Baixar": brings the GitHub commits of the current branch (only fast-forward, never a hidden merge).
+async function pull(dir, cfg) {
+  const c = defaults(cfg);
+  await requireClean(dir, 'baixar');
+  const s = await status(dir);
+  if (!s.upstream) throw new Error('Esta branch ainda não está no GitHub. Use "Enviar commits".');
+  const r = await git(dir, ['pull', '--ff-only', c.remote, s.branch]);
+  if (!r.ok) throw new Error(`Não deu para baixar sem merge: ${why(r)}`);
+  return { branch: s.branch };
+}
+
 async function switchTo(dir, branch) {
   await requireClean(dir, `trocar para ${branch}`);
   const r = await git(dir, ['switch', branch]);
@@ -305,5 +316,5 @@ async function discard(dir, files) {
 module.exports = {
   KINDS, COMMIT_TYPES, defaults, slugify, branchName, parseBranch, readInput,
   status, localBranches, fetch, start, commit, commitMessage, push, updateFromMain,
-  remoteFull, prsFor, prTemplate, finish, close, switchTo, discard,
+  remoteFull, prsFor, prTemplate, finish, close, pull, switchTo, discard,
 };

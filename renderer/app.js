@@ -174,8 +174,11 @@ async function renderRepo() {
     h('button', { class: 'btn', onclick: () => call('repo:code', repo.dir).catch((e) => toast(e.message, true)) }, 'VS Code'),
     repo.full ? h('button', { class: 'btn', onclick: () => call('open:url', `https://github.com/${repo.full}`) }, 'Ver no GitHub') : null));
   const sync = s.upstream ? `${s.ahead ? `${s.ahead} para enviar` : ''}${s.ahead && s.behind ? ' · ' : ''}${s.behind ? `${s.behind} para baixar` : ''}` || 'em dia com o GitHub' : 'não publicada';
+  const mainName = c.main || 'main';
   main.append(h('div', { class: 'sub row' }, 'Branch atual:', h('span', { class: 'mono' }, s.branch || '(nenhuma)'),
-    s.flow ? h('span', { class: `pill ${s.flow.kind}` }, KIND_LABEL[s.flow.kind]) : null, h('span', { class: 'muted' }, `· ${sync}`)));
+    s.flow ? h('span', { class: `pill ${s.flow.kind}` }, KIND_LABEL[s.flow.kind]) : null, h('span', { class: 'muted' }, `· ${sync}`),
+    s.behind ? h('button', { class: 'btn', 'data-busy': 'Baixando...', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:pull', repo.dir); toast('Commits baixados.'); refresh(); }) }, `Baixar ${s.behind} commit(s)`) : null,
+    s.branch !== mainName ? h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, async () => { await call('flow:switch', { dir: repo.dir, branch: mainName }); refresh(); }) }, `Ir para a ${mainName}`) : null));
 
   // Start
   main.append(h('div', { class: 'card' },

@@ -199,6 +199,7 @@ const handlers = {
   'flow:finish': ({ dir, title, draft }) => flow.finish(dir, cfg(), { title, draft }),
   'flow:close': ({ dir, branch }) => flow.close(dir, branch, cfg()),
   'flow:switch': ({ dir, branch }) => flow.switchTo(dir, branch),
+  'flow:pull': (dir) => flow.pull(dir, cfg()),
   'flow:discard': async ({ dir, files }) => {
     const r = await dialog.showMessageBox(win, {
       type: 'warning', buttons: ['Descartar', 'Cancelar'], defaultId: 1, cancelId: 1,
