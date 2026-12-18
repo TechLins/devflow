@@ -53,7 +53,13 @@ Fechar a janela deixa o DevFlow no ícone perto do relógio, avisando quando che
 
 ## Atualizar
 
-Baixe o instalador da versão nova e instale por cima. As configurações ficam.
+A partir da 0.5.0, o DevFlow confere sozinho (ao abrir e a cada 4 horas) se saiu versão nova e mostra o aviso **"DevFlow x.y.z disponível"** no menu à esquerda, com o botão **Atualizar agora**. Também dá para conferir em Configurações → **Verificar atualização**.
+
+- **Windows:** um clique. O DevFlow baixa o instalador, fecha, instala por cima e abre de novo.
+- **macOS:** ele baixa e abre o `.dmg`; arraste o DevFlow para Aplicativos, substituindo o antigo.
+- **Linux AppImage:** troca o arquivo e abre de novo. **.deb:** mostra o comando `sudo apt install` para rodar no terminal.
+
+As configurações ficam. Se você está na 0.4.x, instale a 0.5.0 uma vez pelo instalador da Release; dali em diante o aviso aparece sozinho.
 
 ## Problemas
 

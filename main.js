@@ -1,6 +1,7 @@
 'use strict';
 // DevFlow: Git flow with pull requests for the team's developers (Windows, macOS, Linux).
 
+const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, shell, ipcMain, dialog } = require('electron');
@@ -16,6 +17,11 @@ const flow = require('./core/flow');
 const repos = require('./core/repos');
 const inbox = require('./core/inbox');
 const github = require('./core/github');
+const updater = require('./core/updater');
+
+// Where the new versions are published (Releases). Read through the dev's gh login.
+const UPDATE_REPO = require('./package.json').updateRepo || 'TechLins/devflow';
+const UPDATE_EVERY_MS = 4 * 60 * 60 * 1000;
 
 const ICONS = path.join(__dirname, 'icons');
 const icon = (name) => nativeImage.createFromPath(path.join(ICONS, name));
@@ -28,6 +34,8 @@ let quitting = false;
 let box = null;
 let seen = null; // ids already notified; null until the first check
 let timer = null;
+let upd = null; // last update check
+let updNotified = '';
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -70,6 +78,54 @@ function start() {
   buildMenu();
   createWindow();
   schedule();
+  setTimeout(checkUpdate, 15000);
+  setInterval(checkUpdate, UPDATE_EVERY_MS);
+}
+
+// ---------- updates ----------
+
+async function checkUpdate() {
+  upd = { ...(await updater.check(UPDATE_REPO, app.getVersion(), { appImage: process.env.APPIMAGE })), packaged: app.isPackaged, at: new Date().toISOString() };
+  if (upd.available && updNotified !== upd.latest && Notification.isSupported()) {
+    updNotified = upd.latest;
+    const n = new Notification({ title: `DevFlow ${upd.latest} disponível`, body: 'Abra o DevFlow e clique em "Atualizar agora".', icon: path.join(ICONS, 'icon.png') });
+    n.on('click', () => show());
+    n.show();
+  }
+  if (win) win.webContents.send('update', upd);
+  buildMenu();
+  return upd;
+}
+
+// Downloads the installer of this system and runs it. Windows: silent install over the current one,
+// then the installer opens the new version. macOS: opens the .dmg. Linux: replaces the AppImage.
+async function installUpdate() {
+  if (!app.isPackaged) throw new Error('Este DevFlow roda pelo código: para atualizar, use git pull e npm install.');
+  const info = upd && upd.available ? upd : await checkUpdate();
+  if (info.error) throw new Error(info.error);
+  if (!info.available) throw new Error('Você já está na versão mais nova.');
+  const file = await updater.download(UPDATE_REPO, info);
+  const kind = info.asset.kind;
+  if (kind === 'nsis') {
+    spawn(file, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore' }).unref();
+    setTimeout(() => { quitting = true; app.quit(); }, 800);
+    return { done: 'installing', note: `Instalando o DevFlow ${info.latest}. Ele abre sozinho em alguns segundos.` };
+  }
+  if (kind === 'dmg') {
+    await shell.openPath(file);
+    return { done: 'opened', note: 'Arraste o DevFlow para Aplicativos, substituindo o antigo, e abra de novo.' };
+  }
+  if (kind === 'appimage' && process.env.APPIMAGE) {
+    const target = process.env.APPIMAGE;
+    const tmp = `${target}.new`;
+    fs.copyFileSync(file, tmp);
+    fs.chmodSync(tmp, 0o755);
+    fs.renameSync(tmp, target);
+    setTimeout(() => { app.relaunch({ execPath: target }); quitting = true; app.exit(0); }, 300);
+    return { done: 'restarting', note: `Atualizado para ${info.latest}. Abrindo de novo...` };
+  }
+  shell.showItemInFolder(file);
+  return { done: 'manual', command: `sudo apt install "${file}"`, note: 'Rode no terminal o comando abaixo e abra o DevFlow de novo.' };
 }
 
 function schedule() {
@@ -122,6 +178,7 @@ function buildMenu() {
     items.push({ label: `${p.repoName}#${p.number}  ${t}`, click: () => openExternal(p.url) });
   }
   items.push({ type: 'separator' }, { label: 'Verificar agora', click: () => check() });
+  if (upd && upd.available) items.push({ label: `Atualizar para a ${upd.latest}`, click: () => show('settings') });
   if (process.platform !== 'linux') {
     items.push({ label: 'Abrir ao ligar o computador', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin,
       click: (mi) => app.setLoginItemSettings({ openAtLogin: mi.checked, openAsHidden: true, args: ['--hidden'] }) });
@@ -210,6 +267,9 @@ const handlers = {
     return { canceled: false };
   },
   'inbox:get': () => box,
+  'update:get': () => upd || { current: app.getVersion(), packaged: app.isPackaged },
+  'update:check': () => checkUpdate(),
+  'update:install': () => installUpdate(),
   'inbox:check': () => check(),
   'open:url': (url) => openExternal(url),
   // Every flow branch of this computer, with the repositories that have it.

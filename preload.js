@@ -8,12 +8,13 @@ const CALLS = [
   'flow:start', 'flow:commit', 'flow:push', 'flow:update', 'flow:finish', 'flow:close', 'flow:switch', 'flow:pull', 'flow:discard',
   'inbox:get', 'inbox:check', 'open:url',
   'branches:all', 'branch:state', 'branch:find',
+  'update:get', 'update:check', 'update:install',
 ];
 
 contextBridge.exposeInMainWorld('devflow', {
   call: (name, arg) => (CALLS.includes(name) ? ipcRenderer.invoke(name, arg) : Promise.reject(new Error('Chamada desconhecida'))),
   on: (event, fn) => {
-    if (!['inbox', 'nav'].includes(event)) return;
+    if (!['inbox', 'nav', 'update'].includes(event)) return;
     ipcRenderer.on(event, (_e, data) => fn(data));
   },
 });

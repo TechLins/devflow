@@ -2,7 +2,7 @@
 
 App de desktop (Windows, macOS e Linux) para os devs seguirem o fluxo de branches do time sem decorar comandos: Git Flow adaptado, em que **finalizar abre PR em vez de fazer merge**. O merge continua sendo do PO no GitHub.
 
-> Versão 0.4.1, em teste com o time. Repositório privado da TechLins.
+> Versão 0.5.0, em teste com o time. Repositório privado da TechLins.
 
 ## Como instalar
 
@@ -21,6 +21,7 @@ Os instaladores são gerados pelo GitHub Actions (`.github/workflows/instaladore
 | **Alterações e commit** | Lista dos arquivos alterados, commit no padrão Conventional Commits com `Refs: DJB-123` automático, e descartar arquivos (com confirmação) |
 | **Enviar / Atualizar** | Envia os commits da branch e traz a branch de origem (`main` ou `develop`) para a branch. Se der conflito, cancela e avisa |
 | **Finalizar** | Envia e abre o PR: feature e fix para a `develop`; hotfix para a `main`. Se o PR já existe, mostra o link. Nunca faz merge |
+| **Atualização** | Confere a cada 4 horas a Release mais nova deste repositório (pelo login do `gh`) e mostra "Atualizar agora": no Windows baixa e instala com um clique; no Mac abre o `.dmg`; no Linux troca o AppImage |
 | **Fechar** | Quando todos os PRs da branch têm merge, volta para a `main` e apaga a branch do computador |
 
 | Tipo | Quando | Sai de | Finalizar abre PR para |

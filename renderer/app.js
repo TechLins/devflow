@@ -90,6 +90,7 @@ function go(view, dir) {
 document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
 $('reload').addEventListener('click', () => loadRepos());
 devflow.on('nav', (v) => go(v));
+devflow.on('update', (u) => { state.upd = u; drawUpdate(); });
 devflow.on('inbox', (b) => { state.inbox = b; updateBadge(); if (state.view === 'review') render(); });
 
 function updateBadge() {
@@ -495,11 +496,55 @@ async function drawBranch(b, body, note) {
   if (note) body.append(note);
 }
 
+// ---------- updates ----------
+
+// Downloads and installs the new version (Windows: one click; the app closes and opens again).
+async function runUpdate() {
+  const r = await call('update:install');
+  if (r.command) {
+    openModal(h('h2', null, 'Atualizar o DevFlow'), h('div', { class: 'hint' }, r.note), h('div', { class: 'preview mono', style: 'margin-top:10px' }, r.command),
+      h('div', { class: 'row', style: 'margin-top:16px' }, h('span', { class: 'spacer' }), h('button', { class: 'btn', onclick: closeModal }, 'Fechar')));
+  } else toast(r.note);
+}
+
+function updateButton() {
+  return h('button', { class: 'btn primary', 'data-busy': 'Baixando...', onclick: (e) => busy(e.currentTarget, runUpdate) }, 'Atualizar agora');
+}
+
+function drawUpdate() {
+  const box = $('updbox');
+  const u = state.upd;
+  box.textContent = '';
+  box.hidden = !(u && u.available);
+  if (box.hidden) return;
+  box.append(h('div', null, h('strong', null, `DevFlow ${u.latest} disponível`)), h('div', { class: 'hint' }, `Você está na ${u.current}.`),
+    u.packaged ? updateButton() : h('div', { class: 'hint' }, 'Rodando pelo código: use git pull e npm install.'),
+    h('a', { onclick: () => go('settings') }, 'O que mudou'));
+  if (state.view === 'settings') render();
+}
+
 // ---------- settings ----------
 
 async function renderSettings() {
   const c = state.cfg || await call('config:get');
   main.append(h('h1', null, 'Configurações'), h('div', { class: 'sub' }, 'Ficam só neste computador.'));
+
+  const u = state.upd || await call('update:get').catch(() => ({}));
+  const verState = h('div');
+  const drawVer = (x) => {
+    verState.textContent = '';
+    if (x.error) verState.append(h('div', { class: 'warn' }, `Não deu para ver as versões: ${x.error}`));
+    else if (x.available) {
+      verState.append(h('div', { class: 'ok' }, `Versão ${x.latest} disponível.`), x.notes ? h('div', { class: 'preview', style: 'margin-top:6px' }, x.notes) : null,
+        x.asset ? null : h('div', { class: 'warn' }, 'A versão nova não tem instalador para o seu sistema.'),
+        x.packaged && x.asset ? h('div', { style: 'margin-top:8px' }, updateButton()) : null,
+        x.packaged ? null : h('div', { class: 'hint' }, 'Este DevFlow roda pelo código: para atualizar, use git pull e npm install.'));
+    } else if (x.latest) verState.append(h('div', { class: 'muted' }, 'Você está na versão mais nova.'));
+  };
+  drawVer(u);
+  main.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', null, `DevFlow ${u.current || ''}`), h('span', { class: 'spacer' }),
+    h('button', { class: 'btn', 'data-busy': 'Verificando...', onclick: (e) => busy(e.currentTarget, async () => { state.upd = await call('update:check'); drawVer(state.upd); drawUpdate(); }) }, 'Verificar atualização')),
+  h('div', { class: 'hint' }, 'O DevFlow confere sozinho a cada 4 horas se saiu versão nova no GitHub e avisa aqui e no menu à esquerda.'), verState));
 
   const ghBox = h('div', { class: 'card' }, h('strong', null, 'GitHub desta máquina'), h('div', { class: 'hint' }, h('span', { class: 'spin' }), ' Verificando git e gh...'));
   main.append(ghBox);
@@ -556,6 +601,7 @@ async function renderSettings() {
 (async function init() {
   try { state.cfg = await call('config:get'); } catch { state.cfg = {}; }
   try { state.inbox = await call('inbox:get'); } catch { /* the app sends it when ready */ }
+  call('update:get').then((u) => { state.upd = u; drawUpdate(); }).catch(() => {});
   updateBadge();
   call('github:check').then((g) => { state.gh = g; $('who').textContent = g.loggedIn ? `@${g.login}` : 'GitHub sem login'; if (!g.loggedIn) go('settings'); });
   await loadRepos();

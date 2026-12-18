@@ -20,5 +20,15 @@ if (args[0] === 'pr' && args[1] === 'create') {
   d.prs.push(pr); save(d);
   out(pr.url + '\n');
 }
+// Releases: DEVFLOW_FAKE_RELEASE holds the "latest release" JSON; files are written with their name as content.
+if (args[0] === 'release' && args[1] === 'view') {
+  if (!process.env.DEVFLOW_FAKE_RELEASE) { process.stderr.write('release not found'); process.exit(1); }
+  out(fs.readFileSync(process.env.DEVFLOW_FAKE_RELEASE, 'utf8'));
+}
+if (args[0] === 'release' && args[1] === 'download') {
+  const name = opt('--pattern');
+  fs.writeFileSync(path.join(opt('--dir'), name), name);
+  out('');
+}
 if (args[0] === 'merge-all') { const d = read(); d.prs.forEach((p) => { p.state = 'MERGED'; }); save(d); out('ok'); }
 process.stderr.write('fake gh: unknown ' + args.join(' ')); process.exit(1);
