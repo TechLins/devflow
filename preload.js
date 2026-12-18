@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const CALLS = [
   'app:info', 'github:check', 'github:login', 'config:get', 'config:set', 'folder:pick',
-  'repos:list', 'repo:status', 'repo:open', 'repo:fetch', 'repo:branches',
+  'repos:list', 'repo:status', 'repo:open', 'repo:terminal', 'repo:code', 'repo:fetch', 'repo:branches',
   'flow:start', 'flow:commit', 'flow:push', 'flow:update', 'flow:finish', 'flow:close', 'flow:switch', 'flow:discard',
   'inbox:get', 'inbox:check', 'open:url',
 ];

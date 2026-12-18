@@ -209,7 +209,17 @@ async function prsFor(dir, branch, cfg) {
   return Array.isArray(list) ? list : [];
 }
 
-function prBody(info, base, c) {
+// The repository's own pull request template, when it has one (GitHub's usual places).
+function prTemplate(dir) {
+  const fs = require('fs');
+  const path = require('path');
+  for (const rel of ['.github/pull_request_template.md', '.github/PULL_REQUEST_TEMPLATE.md', 'pull_request_template.md', 'PULL_REQUEST_TEMPLATE.md', 'docs/pull_request_template.md']) {
+    try { const t = fs.readFileSync(path.join(dir, rel), 'utf8').trim(); if (t) return t; } catch { /* next */ }
+  }
+  return '';
+}
+
+function prBody(info, base, c, template) {
   const jira = c.jiraUrl ? `${c.jiraUrl.replace(/\/+$/, '')}/browse/${info.key}` : '';
   const lines = [
     `Issue: ${jira ? `[${info.key}](${jira})` : info.key}`,
@@ -221,6 +231,7 @@ function prBody(info, base, c) {
     '- [ ] Aprovação do QA depois do teste da branch',
   ];
   if (info.kind === 'hotfix') lines.push('', `Hotfix: este PR tem um par para \`${base === c.main ? c.develop : c.main}\`. Os dois precisam das aprovações.`);
+  if (template) lines.push('', '---', '', template);
   lines.push('', `Refs: ${info.key}`);
   return lines.join('\n');
 }
@@ -245,7 +256,7 @@ async function finish(dir, cfg, opts = {}) {
     if (open) { results.push({ base, url: open.url, number: open.number, existed: true }); continue; }
     const r = await gh(['pr', 'create', '-R', full, '--base', base, '--head', s.branch,
       '--title', info.kind === 'hotfix' ? `Hotfix ${title} → ${base}` : title,
-      '--body', prBody({ ...info, branch: s.branch }, base, c)], dir);
+      '--body', prBody({ ...info, branch: s.branch }, base, c, prTemplate(dir)), ...(opts.draft ? ['--draft'] : [])], dir);
     if (!r.ok) { results.push({ base, error: why(r, 'Não deu para abrir o PR') }); continue; }
     const url = (r.stdout.match(/https:\/\/\S+\/pull\/\d+/) || [''])[0];
     results.push({ base, url, number: Number((url.match(/(\d+)$/) || [])[1]) || null, existed: false });
@@ -294,5 +305,5 @@ async function discard(dir, files) {
 module.exports = {
   KINDS, COMMIT_TYPES, defaults, slugify, branchName, parseBranch, readInput,
   status, localBranches, fetch, start, commit, commitMessage, push, updateFromMain,
-  remoteFull, prsFor, finish, close, switchTo, discard,
+  remoteFull, prsFor, prTemplate, finish, close, switchTo, discard,
 };

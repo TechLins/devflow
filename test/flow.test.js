@@ -23,6 +23,8 @@ const clone = path.join(tmp, 'api');
 sh(tmp, 'init', '-q', '--bare', '-b', 'main', origin);
 sh(tmp, 'init', '-q', '-b', 'main', seed);
 fs.writeFileSync(path.join(seed, 'a.txt'), 'one\n');
+fs.mkdirSync(path.join(seed, '.github'));
+fs.writeFileSync(path.join(seed, '.github', 'pull_request_template.md'), '## Como testar\n');
 sh(seed, 'add', '-A'); sh(seed, ...ID, 'commit', '-qm', 'init');
 sh(seed, 'remote', 'add', 'origin', origin);
 sh(seed, 'push', '-q', 'origin', 'main');
@@ -83,7 +85,10 @@ test('hotfix: finish opens two PRs, to main and to develop; close after merge', 
   const f = await flow.finish(clone, cfg);
   assert.deepStrictEqual(f.results.map((r) => r.base), ['main', 'develop']);
   const store = JSON.parse(fs.readFileSync(process.env.DEVFLOW_FAKE_STORE, 'utf8'));
-  assert.match(store.prs.find((p) => p.headRefName === s.branch && p.baseRefName === 'main').body, /Refs: DJB-7/);
+  const body = store.prs.find((p) => p.headRefName === s.branch && p.baseRefName === 'main').body;
+  assert.match(body, /Refs: DJB-7/);
+  assert.match(body, /## Como testar/); // the repository's PR template
+  assert.match(body, /acme\.atlassian\.net\/browse\/DJB-7/);
   execFileSync(process.execPath, [process.env.DEVFLOW_GH_SCRIPT, 'merge-all'], { env: process.env });
   const c = await flow.close(clone, s.branch, cfg);
   assert.match(c.note, /apagada/);

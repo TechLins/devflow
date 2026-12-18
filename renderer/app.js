@@ -169,7 +169,9 @@ async function renderRepo() {
   // Header
   const fetchBtn = h('button', { class: 'btn', 'data-busy': 'Buscando...', onclick: (e) => busy(e.currentTarget, async () => { await call('repo:fetch', repo.dir); toast('Novidades do GitHub buscadas.'); refresh(); }) }, 'Buscar do GitHub');
   main.append(h('div', { class: 'row' }, h('h1', null, repo.name), h('span', { class: 'spacer' }), fetchBtn,
-    h('button', { class: 'btn', onclick: () => call('repo:open', repo.dir) }, 'Abrir pasta'),
+    h('button', { class: 'btn', onclick: () => call('repo:open', repo.dir) }, 'Pasta'),
+    h('button', { class: 'btn', onclick: () => call('repo:terminal', repo.dir).catch((e) => toast(e.message, true)) }, 'Terminal'),
+    h('button', { class: 'btn', onclick: () => call('repo:code', repo.dir).catch((e) => toast(e.message, true)) }, 'VS Code'),
     repo.full ? h('button', { class: 'btn', onclick: () => call('open:url', `https://github.com/${repo.full}`) }, 'Ver no GitHub') : null));
   const sync = s.upstream ? `${s.ahead ? `${s.ahead} para enviar` : ''}${s.ahead && s.behind ? ' · ' : ''}${s.behind ? `${s.behind} para baixar` : ''}` || 'em dia com o GitHub' : 'não publicada';
   main.append(h('div', { class: 'sub row' }, 'Branch atual:', h('span', { class: 'mono' }, s.branch || '(nenhuma)'),
@@ -309,9 +311,10 @@ function startDialog(kind, repo) {
 
 function finishDialog(repo, s, targets) {
   const title = h('input', { type: 'text', value: `${s.flow.key} ${s.flow.slug.replace(/-/g, ' ')}`.trim() });
+  const draft = h('input', { type: 'checkbox' });
   const out = h('div');
   const btn = h('button', { class: 'btn primary', 'data-busy': 'Abrindo PR...', onclick: (e) => busy(e.currentTarget, async () => {
-    const r = await call('flow:finish', { dir: repo.dir, title: title.value });
+    const r = await call('flow:finish', { dir: repo.dir, title: title.value, draft: draft.checked });
     out.textContent = '';
     out.append(h('ul', { class: 'steps' }, r.results.map((x) => h('li', null, x.error ? h('span', { class: 'err' }, `${x.base}: ${x.error}`)
       : h('span', null, `${x.existed ? 'Já existia' : 'Aberto'}: `, ext(x.url, `#${x.number} → ${x.base}`))))));
@@ -321,7 +324,9 @@ function finishDialog(repo, s, targets) {
   openModal(
     h('h2', null, `Finalizar ${KIND_LABEL[s.flow.kind]}`),
     h('div', { class: 'hint' }, `Envia os commits de ${s.branch} e abre o PR para ${targets}. Não faz merge.`),
-    h('div', { class: 'form', style: 'margin-top:14px' }, h('label', null, 'Título do PR'), title),
+    h('div', { class: 'form', style: 'margin-top:14px' }, h('label', null, 'Título do PR'), title,
+      h('label', null, ''), h('label', { class: 'row' }, draft, 'Abrir como rascunho (draft)')),
+    h('div', { class: 'hint', style: 'margin-top:8px' }, 'A descrição leva o link do Jira, o checklist do processo e o template de PR do repositório, se houver.'),
     out,
     h('div', { class: 'row', style: 'margin-top:16px' }, h('span', { class: 'spacer' }), h('button', { class: 'btn', onclick: closeModal }, 'Fechar'), btn));
 }

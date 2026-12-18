@@ -144,6 +144,25 @@ function openLoginTerminal() {
   } catch { return false; }
 }
 
+// Opens a terminal or VS Code in the repository folder.
+function detached(cmd, args, opts) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore', ...opts });
+    child.on('error', () => resolve(false));
+    child.on('spawn', () => { child.unref(); resolve(true); });
+  });
+}
+async function openTerminal(dir) {
+  if (process.platform === 'win32') return detached('cmd.exe', ['/c', 'start', '""', 'cmd', '/k'], { cwd: dir, windowsHide: false });
+  if (process.platform === 'darwin') return detached('open', ['-a', 'Terminal', dir]);
+  return (await detached('x-terminal-emulator', [], { cwd: dir })) || detached('gnome-terminal', [`--working-directory=${dir}`]);
+}
+async function openEditor(dir) {
+  const ok = await detached(process.platform === 'win32' ? 'code.cmd' : 'code', [dir], { shell: process.platform === 'win32', windowsHide: true });
+  if (!ok) throw new Error('VS Code não encontrado. Instale e marque "Add to PATH".');
+  return true;
+}
+
 // ---------- calls from the window ----------
 
 const handlers = {
@@ -159,6 +178,8 @@ const handlers = {
   'repos:list': () => repos.scan(cfg().folders, cfg()),
   'repo:status': (dir) => flow.status(dir),
   'repo:open': (dir) => shell.openPath(dir),
+  'repo:terminal': (dir) => openTerminal(dir),
+  'repo:code': (dir) => openEditor(dir),
   'repo:fetch': (dir) => flow.fetch(dir, cfg()),
   'repo:branches': async (dir) => {
     const names = (await flow.localBranches(dir)).filter((b) => flow.parseBranch(b));
@@ -175,7 +196,7 @@ const handlers = {
   'flow:commit': ({ dir, fields, files }) => flow.commit(dir, fields, files),
   'flow:push': (dir) => flow.push(dir, cfg()),
   'flow:update': (dir) => flow.updateFromMain(dir, cfg()),
-  'flow:finish': ({ dir, title }) => flow.finish(dir, cfg(), { title }),
+  'flow:finish': ({ dir, title, draft }) => flow.finish(dir, cfg(), { title, draft }),
   'flow:close': ({ dir, branch }) => flow.close(dir, branch, cfg()),
   'flow:switch': ({ dir, branch }) => flow.switchTo(dir, branch),
   'flow:discard': async ({ dir, files }) => {
