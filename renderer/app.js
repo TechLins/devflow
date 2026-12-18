@@ -280,10 +280,33 @@ function renderChanges(box, repo, s) {
     const r = await call('flow:discard', { dir: repo.dir, files: selected() });
     if (!r.canceled) { toast('Alterações descartadas.'); render(); }
   }) }, 'Descartar selecionados');
-  box.append(h('div', { class: 'form', style: 'margin-top:12px' },
+  const aiRow = h('div', { class: 'row', style: 'margin-top:12px' });
+  box.append(aiRow, h('div', { class: 'form', style: 'margin-top:12px' },
     h('label', null, 'Tipo'), type, h('label', null, 'Escopo'), scope, h('label', null, 'Descrição'), message, h('label', null, 'Corpo'), body,
     h('label', null, 'Mensagem'), preview));
   if (!s.flow) box.append(h('div', { class: 'hint warn', style: 'margin-top:8px' }, 'Você não está numa branch feature/, fix/ ou hotfix/. Pelo processo, o trabalho começa numa branch da issue.'));
+  // Optional: the AI command the dev set up in Settings suggests the fields; the dev reviews before the commit.
+  if (state.cfg && state.cfg.aiCommand) {
+    let aiBtn = null;
+    let asking = false;
+    const aiNote = h('span', { class: 'muted' });
+    aiBtn = h('button', { class: 'btn', title: 'Manda o diff dos arquivos marcados para o comando de IA de Configurações e preenche os campos. Você revisa antes do commit.', onclick: async () => {
+      if (asking) { call('ai:cancel', repo.dir); return; }
+      const files = selected();
+      if (!files.length) { toast('Marque os arquivos para a IA ler.', true); return; }
+      asking = true;
+      aiBtn.innerHTML = ''; aiBtn.append(h('span', { class: 'spin' }), ' Pensando... (clique para cancelar)');
+      aiNote.textContent = '';
+      try {
+        const r = await call('ai:suggest', { dir: repo.dir, files, branch: s.branch });
+        type.value = r.type; scope.value = r.scope; message.value = r.description; body.value = r.body;
+        upd();
+        aiNote.textContent = r.cut ? 'Sugestão da IA: revise. O diff era grande e a IA leu só o começo.' : 'Sugestão da IA: revise antes do commit.';
+      } catch (e) { if (e.message !== 'Cancelado.' && !/Cancelado\.$/.test(e.message)) toast(e.message, true); }
+      finally { asking = false; aiBtn.textContent = '✨ Sugerir com IA'; }
+    } }, '✨ Sugerir com IA');
+    aiRow.append(aiBtn, aiNote);
+  } else aiRow.remove();
   box.append(h('div', { class: 'row', style: 'margin-top:12px' }, commitBtn, h('span', { class: 'spacer' }), discardBtn));
 }
 
@@ -711,9 +734,16 @@ async function renderSettings() {
         jiraState.textContent = 'Token apagado deste computador.';
       }) }, 'Apagar token'), jiraState)));
 
+  const aiCmd = h('input', { type: 'text', value: c.aiCommand || '', placeholder: 'ex.: claude -p   ou   ollama run llama3' });
+  main.append(section('ai-command', [h('strong', null, 'IA: sugerir a mensagem do commit'), h('span', { class: 'pill' }, 'opcional')], { open: Boolean(c.aiCommand) },
+    h('div', { class: 'hint' }, 'Deixe vazio para não usar. Com um comando, aparece o botão "Sugerir com IA" em Alterações: o DevFlow manda o diff dos arquivos marcados para a IA que você já usa no terminal e preenche Tipo, Escopo, Descrição e Corpo. Você revisa antes do commit. O DevFlow não guarda chave de IA.'),
+    h('div', { class: 'form', style: 'margin-top:10px' }, h('label', null, 'Comando de IA'), aiCmd),
+    h('div', { class: 'hint' }, 'Exemplos: Claude Code: claude -p · Ollama (roda no seu PC): ollama run llama3 · Outra IA de terminal que leia o texto pela entrada padrão e responda no terminal.'),
+    h('div', { class: 'hint warn' }, 'O diff é código da empresa: com IA na nuvem (Claude, Copilot...) ele sai do seu PC. Com IA local (Ollama) não sai. Use só a IA que a empresa liberou.')));
+
   main.append(h('div', { class: 'row', style: 'margin-top:16px' }, h('span', { class: 'spacer' }),
     h('button', { class: 'btn primary', onclick: (e) => busy(e.currentTarget, async () => {
-      state.cfg = await call('config:set', { folders, main: mainB.value.trim(), develop: devB.value.trim(), remote: remote.value.trim(), jiraUrl: jira.value.trim(), jiraBranchField: jiraField.value.trim(), checkEveryMin: Number(every.value), notify: notify.checked });
+      state.cfg = await call('config:set', { folders, main: mainB.value.trim(), develop: devB.value.trim(), remote: remote.value.trim(), jiraUrl: jira.value.trim(), jiraBranchField: jiraField.value.trim(), checkEveryMin: Number(every.value), notify: notify.checked, aiCommand: aiCmd.value.trim() });
       await saveJira();
       jiraToken.value = '';
       toast('Configurações salvas.');

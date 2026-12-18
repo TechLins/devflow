@@ -77,6 +77,12 @@ Se preferir, baixe o instalador do seu sistema em [Releases](https://github.com/
 4. (Opcional) Para o DevFlow preencher a branch sozinho ao digitar o id da issue, abra **Configurações → Jira: preencher a branch pelo id**, informe seu e-mail do Jira e um token de API (crie em https://id.atlassian.com/manage-profile/security/api-tokens) e clique em **Testar conexão**. O token fica criptografado só no seu computador e o DevFlow só lê a issue. Sem isso, você cola o campo Branch.
 5. Para começar uma issue: abra o repositório, clique em **Iniciar Feature / Fix / Hotfix** e comece a digitar o id ou parte do nome (ex.: `DJB`). O DevFlow sugere as branches que já existem nos repositórios e, com o token do Jira, as suas issues abertas com o campo Branch. Escolha com as setas e Enter, ou cole o campo Branch. Marque os outros repositórios que a issue também mexe.
 6. Para acompanhar a mesma branch em vários repositórios e finalizar em todos de uma vez, use **Branches** no menu.
+7. (Opcional) Para a IA sugerir a mensagem do commit, abra **Configurações → IA: sugerir a mensagem do commit** e coloque o comando da IA que você já usa no terminal. Exemplos: `claude -p` (Claude Code) ou `ollama run llama3` (Ollama, que roda no seu PC). Use só a IA que a empresa liberou.
+   - Em **Alterações**, aparece o botão **✨ Sugerir com IA**.
+   - Ao clicar, o DevFlow manda para a IA o diff só dos arquivos marcados e o id da issue. A IA preenche Tipo, Escopo, Descrição e Corpo.
+   - Você revisa e edita antes do commit. O DevFlow nunca faz commit sozinho.
+   - O DevFlow não guarda chave de IA. Com IA na nuvem, o diff sai do seu PC; com Ollama, não sai.
+   - Diff muito grande é cortado (a tela avisa). Se a IA não responder em 90 segundos, o DevFlow para e mostra o erro. Clique de novo no botão para cancelar.
 
 | Tipo | Sai de | Finalizar abre PR para |
 |---|---|---|

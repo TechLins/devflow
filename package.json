@@ -1,7 +1,7 @@
 {
   "name": "devflow",
   "productName": "DevFlow",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "private": true,
   "description": "Git flow com PRs para os devs: iniciar e finalizar feature, fix e hotfix pelo id do Jira, commit e revisão de PRs. Windows, macOS e Linux.",
   "main": "main.js",
@@ -9,7 +9,7 @@
   "githubOrg": "TechLins",
   "scripts": {
     "app": "electron .",
-    "test": "node --test test/flow.test.js test/updater.test.js test/jira.test.js",
+    "test": "node --test test/flow.test.js test/updater.test.js test/jira.test.js test/ai.test.js",
     "dist": "electron-builder"
   },
   "author": "TechLins",
