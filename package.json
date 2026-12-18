@@ -1,0 +1,34 @@
+{
+  "name": "devflow",
+  "productName": "DevFlow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Git flow com PRs para os devs: iniciar e finalizar feature, fix e hotfix pelo id do Jira, commit e revisão de PRs. Windows, macOS e Linux.",
+  "main": "main.js",
+  "scripts": {
+    "app": "electron .",
+    "test": "node --test test/flow.test.js",
+    "dist": "electron-builder"
+  },
+  "author": "TechLins",
+  "license": "UNLICENSED",
+  "desktopName": "devflow.desktop",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.techlins.devflow",
+    "productName": "DevFlow",
+    "asar": true,
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "core/**", "renderer/**", "icons/**", "package.json"],
+    "icon": "icons/icon.png",
+    "win": { "target": ["nsis"] },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "artifactName": "${productName}-Setup-${version}.${ext}" },
+    "mac": { "target": [{ "target": "dmg", "arch": ["x64", "arm64"] }], "category": "public.app-category.developer-tools", "artifactName": "${productName}-${version}-${arch}.${ext}" },
+    "linux": { "target": ["AppImage", "deb"], "category": "Development", "maintainer": "TechLins", "syncDesktopName": true },
+    "appImage": { "artifactName": "${productName}-${version}.${ext}" },
+    "deb": { "artifactName": "${name}_${version}_${arch}.${ext}" }
+  }
+}

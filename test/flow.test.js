@@ -1,0 +1,96 @@
+'use strict';
+// Runs the flow against real git repositories with a local remote standing in for GitHub,
+// and a stand-in for gh. Nothing reaches the network.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devflow-test-'));
+process.env.DEVFLOW_GH_SCRIPT = path.join(__dirname, 'fake-gh.js');
+process.env.DEVFLOW_FAKE_STORE = path.join(tmp, 'prs.json');
+const flow = require('../core/flow');
+
+const sh = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
+const ID = ['-c', 'user.name=Dev', '-c', 'user.email=dev@example.com'];
+
+// A bare repository as "GitHub", with main and develop, and a clone whose origin looks like github.com.
+const origin = path.join(tmp, 'acme-api.git');
+const seed = path.join(tmp, 'seed');
+const clone = path.join(tmp, 'api');
+sh(tmp, 'init', '-q', '--bare', '-b', 'main', origin);
+sh(tmp, 'init', '-q', '-b', 'main', seed);
+fs.writeFileSync(path.join(seed, 'a.txt'), 'one\n');
+sh(seed, 'add', '-A'); sh(seed, ...ID, 'commit', '-qm', 'init');
+sh(seed, 'remote', 'add', 'origin', origin);
+sh(seed, 'push', '-q', 'origin', 'main');
+sh(seed, 'push', '-q', 'origin', 'main:develop');
+sh(tmp, 'clone', '-q', origin, clone);
+sh(clone, 'config', 'user.name', 'Dev'); sh(clone, 'config', 'user.email', 'dev@example.com');
+// gh reads the GitHub name from the remote URL: point "insteadOf" so git still uses the local bare repo.
+sh(clone, 'config', `url.${origin}.insteadOf`, 'https://github.com/acme/api.git');
+sh(clone, 'remote', 'set-url', 'origin', 'https://github.com/acme/api.git');
+
+const cfg = { jiraUrl: 'https://acme.atlassian.net' };
+
+test('names branches like the Branch field', () => {
+  assert.strictEqual(flow.branchName('feature', 'djb-123', 'Ajuste no Bolão!'), 'feature/DJB-123-ajuste-no-bolao');
+  assert.strictEqual(flow.readInput('fix', 'DJB-9 erro no extrato').branch, 'fix/DJB-9-erro-no-extrato');
+  assert.strictEqual(flow.readInput('hotfix', 'hotfix/DJB-7-ggr-cassino').branch, 'hotfix/DJB-7-ggr-cassino');
+  assert.throws(() => flow.readInput('feature', 'fix/DJB-7-x'), /Fix/);
+  assert.throws(() => flow.branchName('feature', '123', 'x'), /id do Jira/);
+  assert.deepStrictEqual(flow.parseBranch('feature/DJB-10-a-b'), { kind: 'feature', key: 'DJB-10', slug: 'a-b' });
+});
+
+test('commit messages follow Conventional Commits with Refs', () => {
+  assert.strictEqual(flow.commitMessage({ type: 'feat', scope: 'Bolão', message: 'incluir limite', key: 'DJB-1' }),
+    'feat(bolao): incluir limite\n\nRefs: DJB-1');
+});
+
+test('feature: start from main, commit, finish opens one PR to develop', async () => {
+  const s = await flow.start(clone, 'feature', 'DJB-123', 'ajuste no bolao', cfg);
+  assert.strictEqual(s.branch, 'feature/DJB-123-ajuste-no-bolao');
+  assert.strictEqual(sh(clone, 'rev-parse', '--abbrev-ref', 'HEAD'), s.branch);
+  assert.ok(sh(origin, 'branch', '--list', s.branch), 'branch published');
+
+  fs.writeFileSync(path.join(clone, 'a.txt'), 'two\n');
+  const st = await flow.status(clone);
+  assert.strictEqual(st.files.length, 1);
+  await assert.rejects(flow.start(clone, 'fix', 'DJB-5', 'outra coisa', cfg), /alterado/);
+  await assert.rejects(flow.finish(clone, cfg), /sem commit/);
+
+  await flow.commit(clone, { type: 'feat', scope: 'bolao', message: 'ajustar limite' });
+  assert.match(sh(clone, 'log', '-1', '--format=%B'), /Refs: DJB-123/);
+
+  const f = await flow.finish(clone, cfg);
+  assert.deepStrictEqual(f.results.map((r) => r.base), ['develop']);
+  assert.match(f.results[0].url, /acme\/api\/pull\/1/);
+  // Finishing again finds the open PR instead of opening a second one.
+  const again = await flow.finish(clone, cfg);
+  assert.strictEqual(again.results[0].existed, true);
+  // Nothing was merged: develop on "GitHub" still has only the first commit.
+  assert.strictEqual(sh(origin, 'rev-list', '--count', 'develop'), '1');
+  await assert.rejects(flow.close(clone, s.branch, cfg), /falta o merge/);
+});
+
+test('hotfix: finish opens two PRs, to main and to develop; close after merge', async () => {
+  await flow.switchTo(clone, 'main');
+  const s = await flow.start(clone, 'hotfix', 'hotfix/DJB-7-ggr-cassino', '', cfg);
+  fs.writeFileSync(path.join(clone, 'b.txt'), 'fix\n');
+  await flow.commit(clone, { type: 'fix', scope: 'cassino', message: 'corrigir ggr' });
+  const f = await flow.finish(clone, cfg);
+  assert.deepStrictEqual(f.results.map((r) => r.base), ['main', 'develop']);
+  const store = JSON.parse(fs.readFileSync(process.env.DEVFLOW_FAKE_STORE, 'utf8'));
+  assert.match(store.prs.find((p) => p.headRefName === s.branch && p.baseRefName === 'main').body, /Refs: DJB-7/);
+  execFileSync(process.execPath, [process.env.DEVFLOW_GH_SCRIPT, 'merge-all'], { env: process.env });
+  const c = await flow.close(clone, s.branch, cfg);
+  assert.match(c.note, /apagada/);
+  assert.strictEqual(sh(clone, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+  assert.strictEqual(sh(clone, 'branch', '--list', s.branch), '');
+});
+
+test('never pushes straight to main or develop', async () => {
+  await assert.rejects(flow.push(clone, cfg), /PR/);
+});

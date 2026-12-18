@@ -1,0 +1,203 @@
+'use strict';
+// DevFlow: Git flow with pull requests for the team's developers (Windows, macOS, Linux).
+
+const path = require('path');
+const { spawn } = require('child_process');
+const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, shell, ipcMain, dialog } = require('electron');
+
+// Apps opened from the Dock or a launcher don't get the shell PATH: add the usual places of git and gh.
+if (process.platform !== 'win32') {
+  const extra = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/snap/bin'];
+  process.env.PATH = [...new Set([...(process.env.PATH || '').split(':'), ...extra])].filter(Boolean).join(':');
+}
+
+const config = require('./core/config');
+const flow = require('./core/flow');
+const repos = require('./core/repos');
+const inbox = require('./core/inbox');
+const github = require('./core/github');
+
+const ICONS = path.join(__dirname, 'icons');
+const icon = (name) => nativeImage.createFromPath(path.join(ICONS, name));
+const cfgDir = () => process.env.DEVFLOW_CONFIG_DIR || app.getPath('userData');
+const cfg = () => config.read(cfgDir());
+
+let win = null;
+let tray = null;
+let quitting = false;
+let box = null;
+let seen = null; // ids already notified; null until the first check
+let timer = null;
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', () => show());
+  app.whenReady().then(start);
+}
+
+function openExternal(url) {
+  if (/^https:\/\//i.test(String(url))) shell.openExternal(url);
+}
+
+function show(view) {
+  if (!win) createWindow();
+  if (view) win.webContents.send('nav', view);
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1240, height: 820, minWidth: 900, minHeight: 600, show: false, title: 'DevFlow',
+    icon: path.join(ICONS, 'icon.png'), autoHideMenuBar: true, backgroundColor: '#0d1117',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (ev, url) => { if (!url.startsWith('file:')) { ev.preventDefault(); openExternal(url); } });
+  win.on('close', (ev) => { if (!quitting) { ev.preventDefault(); win.hide(); } });
+  win.on('closed', () => { win = null; });
+  win.once('ready-to-show', () => { if (!process.argv.includes('--hidden')) win.show(); });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+function start() {
+  if (process.platform === 'win32') app.setAppUserModelId('com.techlins.devflow');
+  if (process.platform === 'darwin' && app.dock) app.dock.setIcon(icon('icon.png'));
+  tray = new Tray(icon('tray.png'));
+  tray.setToolTip('DevFlow');
+  tray.on('click', () => show());
+  buildMenu();
+  createWindow();
+  schedule();
+}
+
+function schedule() {
+  clearInterval(timer);
+  check();
+  timer = setInterval(check, cfg().checkEveryMin * 60 * 1000);
+}
+
+// ---------- pull requests waiting for review ----------
+
+async function check() {
+  try {
+    const fresh = await inbox.getInbox();
+    const ids = new Set(fresh.toReview.map((p) => p.id));
+    if (seen && cfg().notify && Notification.isSupported()) {
+      const added = fresh.toReview.filter((p) => !seen.has(p.id));
+      for (const p of added.slice(0, 3)) {
+        const n = new Notification({ title: `PR para você revisar: ${p.repoName}#${p.number}`, body: `${p.title}${p.author ? ` (@${p.author})` : ''}`, icon: path.join(ICONS, 'icon.png') });
+        n.on('click', () => openExternal(p.url));
+        n.show();
+      }
+      if (added.length > 3) new Notification({ title: `${added.length} PRs esperando sua revisão`, body: 'Abra o DevFlow para ver todos.' }).show();
+    }
+    seen = ids;
+    box = fresh;
+  } catch (err) {
+    box = box ? { ...box, error: err.message } : { error: err.message, toReview: [], mine: [], count: 0 };
+  }
+  updateCount();
+  buildMenu();
+  if (win) win.webContents.send('inbox', box);
+  return box;
+}
+
+function updateCount() {
+  const n = box && box.count ? box.count : 0;
+  tray.setImage(icon(n ? 'tray-alert.png' : 'tray.png'));
+  tray.setToolTip(n ? `DevFlow: ${n} PR(s) para revisar` : 'DevFlow');
+  if (process.platform === 'darwin') tray.setTitle(n ? String(n) : '');
+  app.setBadgeCount(n);
+  if (process.platform === 'win32' && win) win.setOverlayIcon(n ? icon('badge.png') : null, n ? `${n} para revisar` : '');
+}
+
+function buildMenu() {
+  const items = [{ label: 'Abrir o DevFlow', click: () => show() }, { type: 'separator' }];
+  const list = box && box.toReview ? box.toReview : [];
+  items.push({ label: list.length ? `Para revisar (${list.length})` : 'Nenhum PR esperando você', enabled: false });
+  for (const p of list.slice(0, 12)) {
+    const t = p.title.length > 55 ? `${p.title.slice(0, 52)}...` : p.title;
+    items.push({ label: `${p.repoName}#${p.number}  ${t}`, click: () => openExternal(p.url) });
+  }
+  items.push({ type: 'separator' }, { label: 'Verificar agora', click: () => check() });
+  if (process.platform !== 'linux') {
+    items.push({ label: 'Abrir ao ligar o computador', type: 'checkbox', checked: app.getLoginItemSettings().openAtLogin,
+      click: (mi) => app.setLoginItemSettings({ openAtLogin: mi.checked, openAsHidden: true, args: ['--hidden'] }) });
+  }
+  items.push({ type: 'separator' }, { label: 'Sair', click: () => { quitting = true; app.quit(); } });
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+
+// Opens a terminal with "gh auth login", so the dev logs in with the GitHub CLI of the machine.
+function openLoginTerminal() {
+  try {
+    if (process.platform === 'win32') {
+      spawn('cmd.exe', ['/c', 'start', '"GitHub login"', 'cmd', '/k', 'gh auth login'], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+    } else if (process.platform === 'darwin') {
+      spawn('osascript', ['-e', 'tell application "Terminal" to do script "gh auth login"', '-e', 'tell application "Terminal" to activate'], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('x-terminal-emulator', ['-e', 'gh auth login'], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref();
+    }
+    return true;
+  } catch { return false; }
+}
+
+// ---------- calls from the window ----------
+
+const handlers = {
+  'app:info': () => ({ version: app.getVersion(), platform: process.platform }),
+  'github:check': () => github.check(),
+  'github:login': () => openLoginTerminal(),
+  'config:get': () => cfg(),
+  'config:set': (patch) => { const c = config.write(cfgDir(), patch || {}); schedule(); return c; },
+  'folder:pick': async () => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pasta com os seus repositórios' });
+    return r.canceled ? null : r.filePaths[0];
+  },
+  'repos:list': () => repos.scan(cfg().folders, cfg()),
+  'repo:status': (dir) => flow.status(dir),
+  'repo:open': (dir) => shell.openPath(dir),
+  'repo:fetch': (dir) => flow.fetch(dir, cfg()),
+  'repo:branches': async (dir) => {
+    const names = (await flow.localBranches(dir)).filter((b) => flow.parseBranch(b));
+    return Promise.all(names.map(async (b) => ({ branch: b, ...flow.parseBranch(b), prs: await flow.prsFor(dir, b, cfg()) })));
+  },
+  'flow:start': async ({ dirs, kind, input, description, publish }) => {
+    const out = [];
+    for (const dir of dirs) {
+      try { out.push({ dir, ...(await flow.start(dir, kind, input, description, cfg(), { publish })) }); }
+      catch (e) { out.push({ dir, error: e.message }); }
+    }
+    return out;
+  },
+  'flow:commit': ({ dir, fields, files }) => flow.commit(dir, fields, files),
+  'flow:push': (dir) => flow.push(dir, cfg()),
+  'flow:update': (dir) => flow.updateFromMain(dir, cfg()),
+  'flow:finish': ({ dir, title }) => flow.finish(dir, cfg(), { title }),
+  'flow:close': ({ dir, branch }) => flow.close(dir, branch, cfg()),
+  'flow:switch': ({ dir, branch }) => flow.switchTo(dir, branch),
+  'flow:discard': async ({ dir, files }) => {
+    const r = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Descartar', 'Cancelar'], defaultId: 1, cancelId: 1,
+      message: `Descartar as alterações de ${files.length} arquivo(s)?`, detail: 'Isso não tem volta.',
+    });
+    if (r.response !== 0) return { canceled: true };
+    await flow.discard(dir, files);
+    return { canceled: false };
+  },
+  'inbox:get': () => box,
+  'inbox:check': () => check(),
+  'open:url': (url) => openExternal(url),
+};
+
+for (const [name, fn] of Object.entries(handlers)) {
+  ipcMain.handle(name, async (_ev, arg) => {
+    try { return { ok: true, data: await fn(arg) }; } catch (e) { return { ok: false, error: e && e.message ? e.message : String(e) }; }
+  });
+}
+
+app.on('before-quit', () => { quitting = true; });
+app.on('window-all-closed', () => {});
+app.on('activate', () => show());

@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+// A stand-in for the GitHub CLI used by the tests. Keeps the PRs it "creates" in a JSON file.
+const fs = require('fs');
+const path = require('path');
+const store = process.env.DEVFLOW_FAKE_STORE;
+const read = () => { try { return JSON.parse(fs.readFileSync(store, 'utf8')); } catch { return { prs: [] }; } };
+const save = (d) => fs.writeFileSync(store, JSON.stringify(d));
+const args = process.argv.slice(2);
+const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
+const out = (x) => { process.stdout.write(typeof x === 'string' ? x : JSON.stringify(x)); process.exit(0); };
+
+if (args[0] === 'pr' && args[1] === 'list') {
+  const head = opt('--head');
+  out(read().prs.filter((p) => p.repo === opt('-R') && p.headRefName === head));
+}
+if (args[0] === 'pr' && args[1] === 'create') {
+  const d = read();
+  const number = d.prs.length + 1;
+  const pr = { number, repo: opt('-R'), headRefName: opt('--head'), baseRefName: opt('--base'), title: opt('--title'), body: opt('--body'), state: 'OPEN', url: `https://github.com/${opt('-R')}/pull/${number}` };
+  d.prs.push(pr); save(d);
+  out(pr.url + '\n');
+}
+if (args[0] === 'merge-all') { const d = read(); d.prs.forEach((p) => { p.state = 'MERGED'; }); save(d); out('ok'); }
+process.stderr.write('fake gh: unknown ' + args.join(' ')); process.exit(1);
