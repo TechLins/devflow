@@ -38,6 +38,7 @@ test('finds the new version and downloads its installer', async () => {
   assert.strictEqual(info.notes, 'Novidades');
   const file = await updater.download('TechLins/devflow', info);
   assert.strictEqual(path.basename(file), 'DevFlow-Setup-0.5.1.exe');
+  fs.rmSync(path.dirname(file), { recursive: true, force: true });
   const same = await updater.check('TechLins/devflow', '0.5.1', { platform: 'win32', arch: 'x64' });
   assert.strictEqual(same.available, false);
 });

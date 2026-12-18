@@ -78,7 +78,7 @@ input[type=text], input[type=password], select, textarea { width: 100%; padding:
 input[type=text]:focus, input[type=password]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
 textarea { min-height: 60px; resize: vertical; }
 .hint { color: var(--muted); font-size: 12px; }
-.preview { white-space: pre-wrap; padding: 8px 10px; border-radius: 6px; background: var(--bg); border: 1px dashed var(--line); }
+.preview { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 6px; background: var(--bg); border: 1px dashed var(--line); }
 .empty { color: var(--muted); padding: 10px 0; }
 .err { color: var(--red); white-space: pre-wrap; }
 .steps { margin: 8px 0 0; padding-left: 18px; }

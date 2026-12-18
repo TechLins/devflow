@@ -772,13 +772,15 @@ async function renderSettings(main) {
   const verState = h('div');
   const drawVer = (x) => {
     verState.textContent = '';
-    if (x.error) verState.append(h('div', { class: 'warn' }, `Não deu para ver as versões: ${x.error}`));
+    // Element.append writes null as the text "null": only real nodes go in.
+    const add = (...kids) => verState.append(...kids.filter((k) => k != null && k !== false));
+    if (x.error) add(h('div', { class: 'warn' }, `Não deu para ver as versões: ${x.error}`));
     else if (x.available) {
-      verState.append(h('div', { class: 'ok' }, `Versão ${x.latest} disponível.`), x.notes ? h('div', { class: 'preview', style: 'margin-top:6px' }, x.notes) : null,
+      add(h('div', { class: 'ok' }, `Versão ${x.latest} disponível.`), x.notes ? h('div', { class: 'preview', style: 'margin-top:6px' }, x.notes) : null,
         x.asset || x.source ? null : h('div', { class: 'warn' }, 'A versão nova não tem instalador para o seu sistema.'),
         (x.packaged && x.asset) || x.source ? h('div', { style: 'margin-top:8px' }, updateButton()) : null,
         x.packaged || x.source ? null : h('div', { class: 'hint' }, 'Este DevFlow roda pelo código: para atualizar, use git pull e npm install.'));
-    } else if (x.latest) verState.append(h('div', { class: 'muted' }, 'Você está na versão mais nova.'));
+    } else if (x.latest) add(h('div', { class: 'muted' }, 'Você está na versão mais nova.'));
   };
   drawVer(u);
   main.append(h('div', { class: 'card' }, h('div', { class: 'row' }, h('strong', null, `DevFlow ${u.current || ''}`), h('span', { class: 'spacer' }),
