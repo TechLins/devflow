@@ -611,7 +611,7 @@ function drawUpdate() {
   box.hidden = !(u && u.available);
   if (box.hidden) return;
   box.append(h('div', null, h('strong', null, `DevFlow ${u.latest} disponível`)), h('div', { class: 'hint' }, `Você está na ${u.current}.`),
-    u.packaged ? updateButton() : h('div', { class: 'hint' }, 'Rodando pelo código: use git pull e npm install.'),
+    u.packaged || u.source ? updateButton() : h('div', { class: 'hint' }, 'Rodando pelo código: use git pull e npm install.'),
     h('a', { onclick: () => go('settings') }, 'O que mudou'));
   if (state.view === 'settings') render();
 }
@@ -629,9 +629,9 @@ async function renderSettings() {
     if (x.error) verState.append(h('div', { class: 'warn' }, `Não deu para ver as versões: ${x.error}`));
     else if (x.available) {
       verState.append(h('div', { class: 'ok' }, `Versão ${x.latest} disponível.`), x.notes ? h('div', { class: 'preview', style: 'margin-top:6px' }, x.notes) : null,
-        x.asset ? null : h('div', { class: 'warn' }, 'A versão nova não tem instalador para o seu sistema.'),
-        x.packaged && x.asset ? h('div', { style: 'margin-top:8px' }, updateButton()) : null,
-        x.packaged ? null : h('div', { class: 'hint' }, 'Este DevFlow roda pelo código: para atualizar, use git pull e npm install.'));
+        x.asset || x.source ? null : h('div', { class: 'warn' }, 'A versão nova não tem instalador para o seu sistema.'),
+        (x.packaged && x.asset) || x.source ? h('div', { style: 'margin-top:8px' }, updateButton()) : null,
+        x.packaged || x.source ? null : h('div', { class: 'hint' }, 'Este DevFlow roda pelo código: para atualizar, use git pull e npm install.'));
     } else if (x.latest) verState.append(h('div', { class: 'muted' }, 'Você está na versão mais nova.'));
   };
   drawVer(u);

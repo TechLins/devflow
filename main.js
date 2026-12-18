@@ -24,6 +24,8 @@ const secret = require('./core/secret');
 // Where the new versions are published (Releases). Read through the dev's gh login.
 const UPDATE_REPO = require('./package.json').updateRepo || 'TechLins/devflow';
 const UPDATE_EVERY_MS = 4 * 60 * 60 * 1000;
+// Installed from the source code (scripts/instalar.js): updates with git + npm instead of an installer.
+const FROM_SOURCE = !app.isPackaged && fs.existsSync(path.join(__dirname, '.git'));
 
 const ICONS = path.join(__dirname, 'icons');
 const icon = (name) => nativeImage.createFromPath(path.join(ICONS, name));
@@ -91,7 +93,7 @@ function start() {
 // ---------- updates ----------
 
 async function checkUpdate() {
-  upd = { ...(await updater.check(UPDATE_REPO, app.getVersion(), { appImage: process.env.APPIMAGE })), packaged: app.isPackaged, at: new Date().toISOString() };
+  upd = { ...(await updater.check(UPDATE_REPO, app.getVersion(), { appImage: process.env.APPIMAGE })), packaged: app.isPackaged, source: FROM_SOURCE, at: new Date().toISOString() };
   if (upd.available && updNotified !== upd.latest && Notification.isSupported()) {
     updNotified = upd.latest;
     const n = new Notification({ title: `DevFlow ${upd.latest} disponível`, body: 'Abra o DevFlow e clique em "Atualizar agora".', icon: path.join(ICONS, 'icon.png') });
@@ -106,10 +108,19 @@ async function checkUpdate() {
 // Downloads the installer of this system and runs it. Windows: silent install over the current one,
 // then the installer opens the new version. macOS: opens the .dmg. Linux: replaces the AppImage.
 async function installUpdate() {
-  if (!app.isPackaged) throw new Error('Este DevFlow roda pelo código: para atualizar, use git pull e npm install.');
+  if (!app.isPackaged && !FROM_SOURCE) throw new Error('Este DevFlow roda pelo código: para atualizar, use git pull e npm install.');
   const info = upd && upd.available ? upd : await checkUpdate();
   if (info.error) throw new Error(info.error);
   if (!info.available) throw new Error('Você já está na versão mais nova.');
+  if (FROM_SOURCE) {
+    // The install script waits for this window to close, moves to the new tag, runs npm ci if needed and opens it again.
+    const child = spawn('node', [path.join(__dirname, 'scripts', 'instalar.js'), '--tag', info.tag, '--wait-pid', String(process.pid), '--start'],
+      { cwd: __dirname, detached: true, stdio: 'ignore', windowsHide: true });
+    await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', () => reject(new Error('Não encontrei o Node.js para atualizar. Instale em https://nodejs.org'))); });
+    child.unref();
+    setTimeout(() => { quitting = true; app.quit(); }, 800);
+    return { done: 'installing', note: `Atualizando para a ${info.latest}. O DevFlow abre de novo sozinho.` };
+  }
   const file = await updater.download(UPDATE_REPO, info);
   const kind = info.asset.kind;
   if (kind === 'nsis') {
@@ -297,7 +308,7 @@ const handlers = {
     const p = r.branch ? flow.parseBranch(r.branch) : null;
     return { ...r, branchKind: p ? p.kind : '' };
   },
-  'update:get': () => upd || { current: app.getVersion(), packaged: app.isPackaged },
+  'update:get': () => upd || { current: app.getVersion(), packaged: app.isPackaged, source: FROM_SOURCE },
   'update:check': () => checkUpdate(),
   'update:install': () => installUpdate(),
   'inbox:check': () => check(),
