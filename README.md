@@ -2,13 +2,19 @@
 
 App de desktop (Windows, macOS e Linux) para os devs seguirem o fluxo de branches do time sem decorar comandos: Git Flow adaptado, em que **finalizar abre PR em vez de fazer merge**. O merge continua sendo do PO no GitHub.
 
-> Versão 0.5.4, em teste com o time. Repositório privado da TechLins.
+> Versão 0.5.5, em teste com o time. Repositório privado da TechLins.
 
 Exclusivo da TechLins: só lista repositórios com remoto em `github.com/TechLins/*` e só busca PRs da organização TechLins (constante `githubOrg` no package.json). Iniciar e Finalizar recusam repositórios de fora.
 
 ## Como instalar
 
-Baixe o instalador do seu sistema em [Releases](https://github.com/TechLins/devflow/releases/latest) e siga o passo a passo em **[INSTALAR.md](INSTALAR.md)** (Windows, macOS e Linux, primeiro uso e como atualizar).
+Recomendado, sem instalador `.exe` (o antivírus não bloqueia), no PowerShell:
+
+```
+gh repo clone TechLins/devflow "$env:LOCALAPPDATA\DevFlow-src"; node "$env:LOCALAPPDATA\DevFlow-src\scripts\instalar.js"
+```
+
+Mac, Linux, o instalador `.exe`/`.dmg` e o primeiro uso: **[INSTALAR.md](INSTALAR.md)**.
 
 Os instaladores são gerados pelo GitHub Actions (`.github/workflows/instaladores.yml`) a cada tag `v*` enviada, e anexados na Release da tag.
 
