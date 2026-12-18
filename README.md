@@ -11,7 +11,7 @@ App de desktop (Windows, macOS e Linux) para os devs seguirem o fluxo de branche
 **Opção 2: pelo código (Windows, macOS e Linux).** Precisa do [Node.js](https://nodejs.org) 20 ou mais novo.
 
 ```
-git clone https://github.com/rafaelfreire83/devflow.git
+git clone https://github.com/TechLins/devflow.git
 cd devflow
 npm install
 npm run app
