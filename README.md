@@ -2,24 +2,13 @@
 
 App de desktop (Windows, macOS e Linux) para os devs seguirem o fluxo de branches do time sem decorar comandos: Git Flow adaptado, em que **finalizar abre PR em vez de fazer merge**. O merge continua sendo do PO no GitHub.
 
-> Versão 0.4.0, em teste com o time.
+> Versão 0.4.1, em teste com o time. Repositório privado da TechLins.
 
 ## Como instalar
 
-**Opção 1: pasta pronta (Windows).** Baixe `DevFlow-0.4.0-win-x64.zip` em [Releases](../../releases), extraia numa pasta sua (ex.: `C:\Users\voce\DevFlow`) e abra `DevFlow.exe`. Se quiser, crie um atalho dele na área de trabalho. O app ainda não tem assinatura digital: se o Windows bloquear ("Controle Inteligente de Aplicativos" ou SmartScreen), use a opção 2.
+Os devs baixam o instalador e as instruções em **[TechLins/devflow-instalador](https://github.com/TechLins/devflow-instalador)** (só leitura, sem o código). Este repositório é o do desenvolvimento.
 
-**Opção 2: pelo código (Windows, macOS e Linux).** Precisa do [Node.js](https://nodejs.org) 20 ou mais novo.
-
-```
-git clone https://github.com/TechLins/devflow.git
-cd devflow
-npm install
-npm run app
-```
-
-Para atualizar depois: `git pull`, `npm install` e `npm run app`.
-
-Nas duas opções, antes de usar: instale o [GitHub CLI](https://cli.github.com) e faça `gh auth login` (ou use o botão "Fazer login no GitHub" em Configurações), e em Configurações escolha a pasta onde estão os seus clones.
+Os instaladores são gerados pelo GitHub Actions (`.github/workflows/instaladores.yml`) a cada tag `v*` enviada, e publicados na Release de mesmo nome do devflow-instalador. O workflow usa o segredo `INSTALADOR_TOKEN` (token fine-grained com Contents: read and write só no devflow-instalador).
 
 ## O que faz
 

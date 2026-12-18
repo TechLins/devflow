@@ -1,7 +1,7 @@
 {
   "name": "devflow",
   "productName": "DevFlow",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "Git flow com PRs para os devs: iniciar e finalizar feature, fix e hotfix pelo id do Jira, commit e revisão de PRs. Windows, macOS e Linux.",
   "main": "main.js",
@@ -21,14 +21,56 @@
     "appId": "com.techlins.devflow",
     "productName": "DevFlow",
     "asar": true,
-    "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "core/**", "renderer/**", "icons/**", "package.json"],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "core/**",
+      "renderer/**",
+      "icons/**",
+      "package.json"
+    ],
     "icon": "icons/icon.png",
-    "win": { "target": ["nsis"] },
-    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "artifactName": "${productName}-Setup-${version}.${ext}" },
-    "mac": { "target": [{ "target": "dmg", "arch": ["x64", "arm64"] }], "category": "public.app-category.developer-tools", "artifactName": "${productName}-${version}-${arch}.${ext}" },
-    "linux": { "target": ["AppImage", "deb"], "category": "Development", "maintainer": "TechLins", "syncDesktopName": true },
-    "appImage": { "artifactName": "${productName}-${version}.${ext}" },
-    "deb": { "artifactName": "${name}_${version}_${arch}.${ext}" }
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development",
+      "maintainer": "TechLins",
+      "syncDesktopName": true
+    },
+    "appImage": {
+      "artifactName": "${productName}-${version}.${ext}"
+    },
+    "deb": {
+      "artifactName": "${name}_${version}_${arch}.${ext}"
+    }
   }
 }

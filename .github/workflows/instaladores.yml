@@ -1,0 +1,53 @@
+name: Instaladores
+
+# Gera os instaladores (Windows, macOS e Linux) quando uma tag v* é enviada e publica na Release
+# do repositório TechLins/devflow-instalador, onde os devs baixam (só leitura, sem o código).
+# Precisa do segredo INSTALADOR_TOKEN: token fine-grained com Contents read/write só no devflow-instalador.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag já existente (ex.: v0.4.1)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+        env:
+          GIT_ALLOW_PROTOCOL: file
+      - name: Gerar instalador (sem assinatura)
+        run: npx electron-builder --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Anexar na Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.INSTALADOR_TOKEN }}
+          DEST: TechLins/devflow-instalador
+        run: |
+          notes="Instaladores do DevFlow ${TAG#v}. Como instalar e primeiro uso: veja o README do repositório. Sem assinatura digital: o Windows e o Mac podem avisar que o app é de desenvolvedor desconhecido."
+          gh release view "$TAG" -R "$DEST" >/dev/null 2>&1 || gh release create "$TAG" -R "$DEST" --target main --title "DevFlow ${TAG#v}" --notes "$notes" || true
+          shopt -s nullglob
+          files=(dist/*.exe dist/*.dmg dist/*.AppImage dist/*.deb)
+          gh release upload "$TAG" -R "$DEST" "${files[@]}" --clobber
