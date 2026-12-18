@@ -1,5 +1,7 @@
 # Como instalar o DevFlow
 
+O DevFlow é exclusivo da TechLins: mostra só os repositórios e os PRs da organização TechLins no GitHub. Sua conta do GitHub precisa ter acesso à TechLins.
+
 O DevFlow é o app do time para seguir o fluxo de branches: iniciar e finalizar feature, fix e hotfix pelo campo Branch do Jira, com PR em vez de merge. O merge continua sendo do PO.
 
 ## 1. Antes de instalar

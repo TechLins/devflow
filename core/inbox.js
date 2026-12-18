@@ -5,8 +5,8 @@ const { ghJson, exec, why, pool } = require('./run');
 const FIELDS = 'number,title,url,author,createdAt,updatedAt,isDraft,repository';
 const VIEW = 'headRefName,baseRefName,reviewDecision,latestReviews';
 
-async function search(args) {
-  const r = await exec('gh', ['search', 'prs', '--state', 'open', '--limit', '100', '--json', FIELDS, ...args]);
+async function search(args, org) {
+  const r = await exec('gh', ['search', 'prs', '--state', 'open', '--limit', '100', '--json', FIELDS, ...(org ? ['--owner', org] : []), ...args]);
   if (!r.ok) throw new Error(why(r, 'A busca no GitHub falhou'));
   try { return JSON.parse(r.stdout) || []; } catch { return []; }
 }
@@ -32,8 +32,9 @@ async function me() {
   return r.ok ? r.stdout.trim() : '';
 }
 
-async function getInbox() {
-  const [login0, requested, mine] = await Promise.all([me(), search(['--review-requested=@me']), search(['--author=@me'])]);
+// org: only pull requests of the company's GitHub organization.
+async function getInbox(org) {
+  const [login0, requested, mine] = await Promise.all([me(), search(['--review-requested=@me'], org), search(['--author=@me'], org)]);
   const toReview = (await details(requested)).filter((p) => !p.draft && p.author !== login0);
   const own = await details(mine);
   const byAge = (a, b) => String(a.createdAt).localeCompare(String(b.createdAt));

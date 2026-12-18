@@ -30,5 +30,11 @@ if (args[0] === 'release' && args[1] === 'download') {
   fs.writeFileSync(path.join(opt('--dir'), name), name);
   out('');
 }
+if (args[0] === 'search' && args[1] === 'prs') {
+  // Records the arguments, so the tests can check the organization filter.
+  if (process.env.DEVFLOW_FAKE_ARGS) fs.appendFileSync(process.env.DEVFLOW_FAKE_ARGS, JSON.stringify(args) + '\n');
+  out([]);
+}
+if (args[0] === 'api' && args[1] === 'user') out('dev\n');
 if (args[0] === 'merge-all') { const d = read(); d.prs.forEach((p) => { p.state = 'MERGED'; }); save(d); out('ok'); }
 process.stderr.write('fake gh: unknown ' + args.join(' ')); process.exit(1);

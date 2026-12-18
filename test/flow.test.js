@@ -130,6 +130,27 @@ test('finds the branches of a Jira id and where they stand', async () => {
   assert.strictEqual(st.current, false);
 });
 
+test('only works with repositories of the organization', async () => {
+  const techlins = { ...cfg, org: 'TechLins' };
+  assert.strictEqual(flow.inOrg('techlins/serverJB', techlins), true);
+  assert.strictEqual(flow.inOrg('acme/api', techlins), false);
+  assert.strictEqual(flow.inOrg('acme/api', cfg), true); // no organization set: tests only
+  await assert.rejects(flow.start(clone, 'feature', 'DJB-1', 'teste org', techlins), /TechLins/);
+  await assert.rejects(flow.finish(clone, techlins, { branch: 'fix/DJB-9-erro-no-extrato' }), /TechLins/);
+  const repos = require('../core/repos');
+  assert.deepStrictEqual((await repos.scan([tmp], techlins)).map((r) => r.name), []);
+  assert.deepStrictEqual((await repos.scan([tmp], cfg)).map((r) => r.name), ['api']);
+});
+
+test('the PR inbox searches only the organization', async () => {
+  process.env.DEVFLOW_FAKE_ARGS = path.join(tmp, 'args.txt');
+  const inbox = require('../core/inbox');
+  await inbox.getInbox('TechLins');
+  const calls = fs.readFileSync(process.env.DEVFLOW_FAKE_ARGS, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.strictEqual(calls.length, 2);
+  for (const a of calls) assert.strictEqual(a[a.indexOf('--owner') + 1], 'TechLins');
+});
+
 test('never pushes straight to main or develop', async () => {
   await assert.rejects(flow.push(clone, cfg), /PR/);
 });

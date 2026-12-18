@@ -137,7 +137,7 @@ function renderReview() {
   const b = state.inbox;
   const refresh = h('button', { class: 'btn', 'data-busy': 'Verificando...', onclick: (e) => busy(e.currentTarget, async () => { state.inbox = await call('inbox:check'); updateBadge(); render(); }) }, 'Verificar agora');
   main.append(h('div', { class: 'row' }, h('h1', null, 'Revisar PRs'), h('span', { class: 'spacer' }), refresh));
-  main.append(h('div', { class: 'sub' }, 'PRs abertos com revisão pedida a você ou ao seu time, e os seus PRs. O DevFlow verifica sozinho e avisa quando chega um novo.'));
+  main.append(h('div', { class: 'sub' }, 'PRs abertos da TechLins com revisão pedida a você ou ao seu time, e os seus PRs. O DevFlow verifica sozinho e avisa quando chega um novo.'));
   if (!b) { main.append(h('div', { class: 'empty' }, h('span', { class: 'spin' }), ' Procurando PRs...')); return; }
   if (b.error) main.append(h('div', { class: 'err' }, b.error));
   const table = (list, mine) => {
@@ -583,6 +583,7 @@ async function renderSettings() {
     ghBox.append(line(Boolean(g.git), g.git || 'Git não encontrado. Instale em https://git-scm.com'));
     ghBox.append(line(Boolean(g.gh), g.gh || 'GitHub CLI (gh) não encontrado. Instale em https://cli.github.com'));
     if (g.gh) ghBox.append(line(g.loggedIn, g.loggedIn ? `Logado como @${g.login}` : 'gh sem login'));
+    if (g.loggedIn && g.org) ghBox.append(line(g.orgAccess, g.orgAccess ? `Acesso à ${g.org}` : `Sua conta do GitHub não tem acesso à ${g.org}. Peça acesso ao admin da organização.`));
     if (g.gh && !g.loggedIn) {
       ghBox.append(h('div', { class: 'row', style: 'margin-top:10px' },
         h('button', { class: 'btn blue', onclick: () => call('github:login') }, 'Fazer login no GitHub'),
@@ -602,7 +603,7 @@ async function renderSettings() {
   drawFolders();
   const add = h('button', { class: 'btn', onclick: async () => { const p = await call('folder:pick'); if (p && !folders.includes(p)) { folders.push(p); drawFolders(); } } }, 'Adicionar pasta');
   main.append(h('div', { class: 'card' }, h('strong', null, 'Pastas dos repositórios'),
-    h('div', { class: 'hint' }, 'O DevFlow mostra os repositórios Git que estão nessas pastas (ou a própria pasta, se for um repositório).'), list, h('div', { style: 'margin-top:8px' }, add)));
+    h('div', { class: 'hint' }, 'O DevFlow mostra os repositórios da TechLins que estão nessas pastas (ou a própria pasta, se for um repositório). Repositórios de outras contas ou organizações não aparecem.'), list, h('div', { style: 'margin-top:8px' }, add)));
 
   const mainB = h('input', { type: 'text', value: c.main });
   const devB = h('input', { type: 'text', value: c.develop });

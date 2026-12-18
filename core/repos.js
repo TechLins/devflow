@@ -29,7 +29,8 @@ async function scan(folders, cfg) {
     const [s, full] = await Promise.all([flow.status(dir).catch((e) => ({ error: e.message })), flow.remoteFull(dir, cfg)]);
     return { dir, name: path.basename(dir), full, ...s };
   });
-  return list.sort((a, b) => a.name.localeCompare(b.name));
+  // Only the company's repositories (cfg.org); the others are not shown.
+  return list.filter((r) => r.full && flow.inOrg(r.full, cfg)).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 module.exports = { scan, expandHome };

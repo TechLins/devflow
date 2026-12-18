@@ -28,7 +28,9 @@ const UPDATE_EVERY_MS = 4 * 60 * 60 * 1000;
 const ICONS = path.join(__dirname, 'icons');
 const icon = (name) => nativeImage.createFromPath(path.join(ICONS, name));
 const cfgDir = () => process.env.DEVFLOW_CONFIG_DIR || app.getPath('userData');
-const cfg = () => config.read(cfgDir());
+// The app is exclusive to the company's GitHub organization: repositories and PRs of other owners are not shown.
+const ORG = require('./package.json').githubOrg || 'TechLins';
+const cfg = () => ({ ...config.read(cfgDir()), org: ORG });
 // Optional: the dev's Jira e-mail and API token, encrypted by the system. Without it the app works the same.
 const jiraAuth = secret.create(cfgDir, safeStorage);
 
@@ -142,7 +144,7 @@ function schedule() {
 
 async function check() {
   try {
-    const fresh = await inbox.getInbox();
+    const fresh = await inbox.getInbox(ORG);
     const ids = new Set(fresh.toReview.map((p) => p.id));
     if (seen && cfg().notify && Notification.isSupported()) {
       const added = fresh.toReview.filter((p) => !seen.has(p.id));
@@ -227,11 +229,11 @@ async function openEditor(dir) {
 // ---------- calls from the window ----------
 
 const handlers = {
-  'app:info': () => ({ version: app.getVersion(), platform: process.platform }),
-  'github:check': () => github.check(),
+  'app:info': () => ({ version: app.getVersion(), platform: process.platform, org: ORG }),
+  'github:check': () => github.check(ORG),
   'github:login': () => openLoginTerminal(),
   'config:get': () => cfg(),
-  'config:set': (patch) => { const c = config.write(cfgDir(), patch || {}); schedule(); return c; },
+  'config:set': (patch) => { const c = config.write(cfgDir(), patch || {}); schedule(); return { ...c, org: ORG }; },
   'folder:pick': async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pasta com os seus repositórios' });
     return r.canceled ? null : r.filePaths[0];

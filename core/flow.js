@@ -17,7 +17,13 @@ const KINDS = {
 const KEY = /^[A-Z][A-Z0-9]+-\d+$/;
 
 function defaults(cfg = {}) {
-  return { main: cfg.main || 'main', develop: cfg.develop || 'develop', remote: cfg.remote || 'origin', jiraUrl: cfg.jiraUrl || '' };
+  return { main: cfg.main || 'main', develop: cfg.develop || 'develop', remote: cfg.remote || 'origin', jiraUrl: cfg.jiraUrl || '', org: cfg.org || '' };
+}
+
+// The app is the company's: it only works with repositories of its GitHub organization (cfg.org).
+function inOrg(full, cfg) {
+  const org = defaults(cfg).org;
+  return !org || String(full || '').split('/')[0].toLowerCase() === org.toLowerCase();
 }
 
 // "Ajuste no Bolão!" -> "ajuste-no-bolao"
@@ -117,6 +123,7 @@ async function requireClean(dir, action) {
 async function start(dir, kind, keyOrBranch, description, cfg, opts = {}) {
   const c = defaults(cfg);
   const { branch } = readInput(kind, keyOrBranch, description);
+  if (c.org && !inOrg(await remoteFull(dir, c), c)) throw new Error(`O DevFlow só trabalha com repositórios da ${c.org}.`);
   await requireClean(dir, `iniciar ${branch}`);
   await fetch(dir, c);
   const steps = [];
@@ -256,6 +263,7 @@ async function finish(dir, cfg, opts = {}) {
   if (!(await exists(dir, `refs/heads/${branch}`))) throw new Error(`A branch ${branch} não existe neste repositório.`);
   const full = await remoteFull(dir, c);
   if (!full) throw new Error('O remoto não é um repositório do GitHub.');
+  if (!inOrg(full, c)) throw new Error(`O DevFlow só abre PR em repositórios da ${c.org}.`);
   const p = await git(dir, ['push', '-u', c.remote, branch]);
   if (!p.ok) throw new Error(`O envio falhou: ${why(p)}`);
 
@@ -359,7 +367,7 @@ async function discard(dir, files) {
 }
 
 module.exports = {
-  KINDS, COMMIT_TYPES, defaults, slugify, branchName, parseBranch, readInput,
+  KINDS, COMMIT_TYPES, defaults, inOrg, slugify, branchName, parseBranch, readInput,
   status, localBranches, exists, fetch, start, commit, commitMessage, push, baseOf, updateFromBase,
   remoteFull, prsFor, prTemplate, finish, close, pull, switchTo, discard, findByKey, branchState,
 };
