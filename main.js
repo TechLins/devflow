@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, shell, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, shell, ipcMain, dialog, safeStorage } = require('electron');
 
 // Apps opened from the Dock or a launcher don't get the shell PATH: add the usual places of git and gh.
 if (process.platform !== 'win32') {
@@ -18,6 +18,8 @@ const repos = require('./core/repos');
 const inbox = require('./core/inbox');
 const github = require('./core/github');
 const updater = require('./core/updater');
+const jira = require('./core/jira');
+const secret = require('./core/secret');
 
 // Where the new versions are published (Releases). Read through the dev's gh login.
 const UPDATE_REPO = require('./package.json').updateRepo || 'TechLins/devflow';
@@ -27,6 +29,8 @@ const ICONS = path.join(__dirname, 'icons');
 const icon = (name) => nativeImage.createFromPath(path.join(ICONS, name));
 const cfgDir = () => process.env.DEVFLOW_CONFIG_DIR || app.getPath('userData');
 const cfg = () => config.read(cfgDir());
+// Optional: the dev's Jira e-mail and API token, encrypted by the system. Without it the app works the same.
+const jiraAuth = secret.create(cfgDir, safeStorage);
 
 let win = null;
 let tray = null;
@@ -267,6 +271,14 @@ const handlers = {
     return { canceled: false };
   },
   'inbox:get': () => box,
+  'jira:auth': () => jiraAuth.info(),
+  'jira:setAuth': (a) => jiraAuth.write(a || {}),
+  'jira:test': async () => jira.me(cfg(), await jiraAuth.read()),
+  'jira:issue': async (key) => {
+    const r = await jira.issue(cfg(), await jiraAuth.read(), key);
+    const p = r.branch ? flow.parseBranch(r.branch) : null;
+    return { ...r, branchKind: p ? p.kind : '' };
+  },
   'update:get': () => upd || { current: app.getVersion(), packaged: app.isPackaged },
   'update:check': () => checkUpdate(),
   'update:install': () => installUpdate(),

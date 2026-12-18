@@ -58,8 +58,8 @@ th { color: var(--muted); font-size: 12px; font-weight: 600; text-transform: upp
 .fstate.M { color: var(--yellow); } .fstate.A, .fstate.\? { color: var(--green); } .fstate.D { color: var(--red); } .fstate.U { color: var(--purple); }
 .form { display: grid; grid-template-columns: 140px 1fr; gap: 10px 12px; align-items: center; }
 .form.single { grid-template-columns: 1fr; }
-input[type=text], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
-input[type=text]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+input[type=text], input[type=password], select, textarea { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+input[type=text]:focus, input[type=password]:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
 textarea { min-height: 60px; resize: vertical; }
 .hint { color: var(--muted); font-size: 12px; }
 .preview { white-space: pre-wrap; padding: 8px 10px; border-radius: 6px; background: var(--bg); border: 1px dashed var(--line); }

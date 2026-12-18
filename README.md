@@ -2,7 +2,7 @@
 
 App de desktop (Windows, macOS e Linux) para os devs seguirem o fluxo de branches do time sem decorar comandos: Git Flow adaptado, em que **finalizar abre PR em vez de fazer merge**. O merge continua sendo do PO no GitHub.
 
-> Versão 0.5.0, em teste com o time. Repositório privado da TechLins.
+> Versão 0.5.1, em teste com o time. Repositório privado da TechLins.
 
 ## Como instalar
 
@@ -16,7 +16,7 @@ Os instaladores são gerados pelo GitHub Actions (`.github/workflows/instaladore
 |---|---|
 | **Revisar PRs** | PRs com revisão pedida a você ou ao seu time e os seus PRs, com link para o Jira. Contador vermelho no app e no ícone perto do relógio, e notificação do sistema quando chega um PR novo para revisar |
 | **Repositórios** | Os clones das pastas que você escolher, com a branch atual e um ponto amarelo quando há alterações |
-| **Iniciar** | Feature, Fix ou Hotfix colando o campo Branch do Jira (`feature/DJB-123-ajuste-no-bolao`) ou pelo id (`DJB-123 ajuste no bolao`). Ao digitar o id, mostra as branches dessa issue que já existem nos repositórios. Publica a branch no GitHub e cria a mesma branch em vários repositórios de uma vez. Não usa token do Jira |
+| **Iniciar** | Feature, Fix ou Hotfix colando o campo Branch do Jira (`feature/DJB-123-ajuste-no-bolao`) ou pelo id (`DJB-123 ajuste no bolao`). Ao digitar o id, mostra as branches dessa issue que já existem nos repositórios. Publica a branch no GitHub e cria a mesma branch em vários repositórios de uma vez. Opcional: com o e-mail e token do Jira do dev (Configurações), lê o campo Branch, título e status ao digitar o id |
 | **Branches** | Cada branch do fluxo com os repositórios que têm ela: branch atual, commits para enviar, alterações e PRs. Marque os repositórios e faça a mesma ação em todos: trocar, enviar, finalizar (abrir os PRs) e fechar |
 | **Alterações e commit** | Lista dos arquivos alterados, commit no padrão Conventional Commits com `Refs: DJB-123` automático, e descartar arquivos (com confirmação) |
 | **Enviar / Atualizar** | Envia os commits da branch e traz a branch de origem (`main` ou `develop`) para a branch. Se der conflito, cancela e avisa |
@@ -38,7 +38,7 @@ O DevFlow não faz push direto para `main` nem `develop`.
 - **GitHub CLI** (`gh`) com login: `gh auth login`. Em Configurações, o botão "Fazer login no GitHub" abre o terminal com esse comando.
 - Os repositórios clonados com `origin` no GitHub.
 
-O DevFlow usa o git e o login do `gh` do próprio computador; não guarda senha nem token, nem do GitHub nem do Jira.
+O DevFlow usa o git e o login do `gh` do próprio computador; não guarda senha nem token, do GitHub; o token do Jira, se o dev quiser usar, fica criptografado pelo sistema.
 
 ## Configuração
 
