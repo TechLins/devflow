@@ -7,7 +7,7 @@ const CALLS = [
   'repos:list', 'repo:status', 'repo:open', 'repo:terminal', 'repo:code', 'repo:fetch', 'repo:branches',
   'flow:start', 'flow:commit', 'flow:push', 'flow:update', 'flow:finish', 'flow:close', 'flow:switch', 'flow:pull', 'flow:discard',
   'inbox:get', 'inbox:check', 'open:url',
-  'jira:issue', 'jira:test', 'jira:auth', 'jira:setAuth',
+  'branches:all', 'branch:state', 'branch:find',
 ];
 
 contextBridge.exposeInMainWorld('devflow', {

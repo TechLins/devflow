@@ -77,13 +77,13 @@ test('feature: start from main, commit, finish opens one PR to develop', async (
   await assert.rejects(flow.close(clone, s.branch, cfg), /falta o merge/);
 });
 
-test('hotfix: finish opens two PRs, to main and to develop; close after merge', async () => {
+test('hotfix: finish opens one PR, to main only; close after merge', async () => {
   await flow.switchTo(clone, 'main');
   const s = await flow.start(clone, 'hotfix', 'hotfix/DJB-7-ggr-cassino', '', cfg);
   fs.writeFileSync(path.join(clone, 'b.txt'), 'fix\n');
   await flow.commit(clone, { type: 'fix', scope: 'cassino', message: 'corrigir ggr' });
   const f = await flow.finish(clone, cfg);
-  assert.deepStrictEqual(f.results.map((r) => r.base), ['main', 'develop']);
+  assert.deepStrictEqual(f.results.map((r) => r.base), ['main']);
   const store = JSON.parse(fs.readFileSync(process.env.DEVFLOW_FAKE_STORE, 'utf8'));
   const body = store.prs.find((p) => p.headRefName === s.branch && p.baseRefName === 'main').body;
   assert.match(body, /Refs: DJB-7/);
@@ -94,6 +94,40 @@ test('hotfix: finish opens two PRs, to main and to develop; close after merge', 
   assert.match(c.note, /apagada/);
   assert.strictEqual(sh(clone, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
   assert.strictEqual(sh(clone, 'branch', '--list', s.branch), '');
+});
+
+test('fix: starts from develop and opens the PR to develop', async () => {
+  // develop moves ahead of main on "GitHub": the fix must carry that commit.
+  const other = path.join(tmp, 'other');
+  sh(tmp, 'clone', '-q', '-b', 'develop', origin, other);
+  fs.writeFileSync(path.join(other, 'dev.txt'), 'only on develop\n');
+  sh(other, 'add', '-A'); sh(other, ...ID, 'commit', '-qm', 'develop only'); sh(other, 'push', '-q', 'origin', 'develop');
+  const devTip = sh(other, 'rev-parse', 'HEAD');
+
+  await flow.switchTo(clone, 'main');
+  const s = await flow.start(clone, 'fix', 'DJB-9', 'erro no extrato', cfg);
+  assert.strictEqual(s.branch, 'fix/DJB-9-erro-no-extrato');
+  assert.strictEqual(sh(clone, 'merge-base', '--is-ancestor', devTip, 'HEAD') === '' ? 'yes' : 'no', 'yes');
+  assert.ok(fs.existsSync(path.join(clone, 'dev.txt')), 'fix came from develop');
+  assert.strictEqual(flow.baseOf(s.branch, cfg), 'develop');
+  fs.writeFileSync(path.join(clone, 'c.txt'), 'fix\n');
+  await flow.commit(clone, { type: 'fix', message: 'corrigir extrato' });
+  // Finishing from another branch (the Branches view) works without switching.
+  await flow.switchTo(clone, 'main');
+  const f = await flow.finish(clone, cfg, { branch: s.branch });
+  assert.deepStrictEqual(f.results.map((r) => r.base), ['develop']);
+  assert.strictEqual(sh(clone, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+});
+
+test('finds the branches of a Jira id and where they stand', async () => {
+  const found = await flow.findByKey(clone, 'djb-9', cfg);
+  assert.deepStrictEqual(found, ['fix/DJB-9-erro-no-extrato']);
+  assert.deepStrictEqual(await flow.findByKey(clone, 'DJB-999', cfg), []);
+  const st = await flow.branchState(clone, 'fix/DJB-9-erro-no-extrato', cfg);
+  assert.strictEqual(st.local, true);
+  assert.strictEqual(st.remote, true);
+  assert.strictEqual(st.ahead, 0);
+  assert.strictEqual(st.current, false);
 });
 
 test('never pushes straight to main or develop', async () => {

@@ -1,17 +1,17 @@
 'use strict';
-// Git flow adapted to the team's process: every branch starts from main, and "finish" opens
-// pull requests instead of merging. Merges stay with the PO on GitHub.
+// Git flow adapted to the team's process: "finish" opens pull requests instead of merging.
+// Merges stay with the PO on GitHub.
 //
-//   feature/KEY-123-descricao   História e Tarefa   main -> PR to develop
-//   fix/KEY-123-descricao       Bug                 main -> PR to develop
-//   hotfix/KEY-123-descricao    bug crítico         main -> PRs to main and to develop
+//   feature/KEY-123-descricao   História e Tarefa   main    -> PR to develop
+//   fix/KEY-123-descricao       Bug                 develop -> PR to develop
+//   hotfix/KEY-123-descricao    bug crítico         main    -> PR to main
 
 const { git, gh, ghJson, why } = require('./run');
 
 const KINDS = {
-  feature: { prefix: 'feature', label: 'Feature', targets: (c) => [c.develop] },
-  fix: { prefix: 'fix', label: 'Fix', targets: (c) => [c.develop] },
-  hotfix: { prefix: 'hotfix', label: 'Hotfix', targets: (c) => [c.main, c.develop] },
+  feature: { prefix: 'feature', label: 'Feature', base: (c) => c.main, targets: (c) => [c.develop] },
+  fix: { prefix: 'fix', label: 'Fix', base: (c) => c.develop, targets: (c) => [c.develop] },
+  hotfix: { prefix: 'hotfix', label: 'Hotfix', base: (c) => c.main, targets: (c) => [c.main] },
 };
 
 const KEY = /^[A-Z][A-Z0-9]+-\d+$/;
@@ -113,7 +113,7 @@ async function requireClean(dir, action) {
   return s;
 }
 
-// Starts feature/, fix/ or hotfix/ from the remote main (as the process says), and publishes it.
+// Starts feature/ and hotfix/ from the remote main, fix/ from the remote develop, and publishes it.
 async function start(dir, kind, keyOrBranch, description, cfg, opts = {}) {
   const c = defaults(cfg);
   const { branch } = readInput(kind, keyOrBranch, description);
@@ -132,10 +132,11 @@ async function start(dir, kind, keyOrBranch, description, cfg, opts = {}) {
     steps.push(`A branch ${branch} já existia no GitHub: baixei e troquei para ela.`);
     return { branch, steps, existed: true };
   }
-  if (!(await exists(dir, `refs/remotes/${c.remote}/${c.main}`))) throw new Error(`Não encontrei ${c.remote}/${c.main} neste repositório.`);
-  const r = await git(dir, ['switch', '--no-track', '-c', branch, `${c.remote}/${c.main}`]);
+  const base = KINDS[kind].base(c);
+  if (!(await exists(dir, `refs/remotes/${c.remote}/${base}`))) throw new Error(`Não encontrei ${c.remote}/${base} neste repositório.`);
+  const r = await git(dir, ['switch', '--no-track', '-c', branch, `${c.remote}/${base}`]);
   if (!r.ok) throw new Error(why(r));
-  steps.push(`Criei ${branch} a partir de ${c.remote}/${c.main}.`);
+  steps.push(`Criei ${branch} a partir de ${c.remote}/${base}.`);
   if (opts.publish !== false) {
     const p = await git(dir, ['push', '-u', c.remote, branch]);
     if (!p.ok) throw new Error(`Branch criada, mas o envio ao GitHub falhou: ${why(p)}`);
@@ -172,27 +173,35 @@ async function commit(dir, fields, files) {
   return { message };
 }
 
-async function push(dir, cfg) {
+async function push(dir, cfg, branchName) {
   const c = defaults(cfg);
-  const s = await status(dir);
-  if (!s.branch) throw new Error('Nenhuma branch ativa.');
-  if (s.branch === c.main || s.branch === c.develop) throw new Error(`Não envio direto para ${s.branch}: o processo pede PR.`);
-  const r = await git(dir, ['push', '-u', c.remote, s.branch]);
+  const branch = branchName || (await status(dir)).branch;
+  if (!branch) throw new Error('Nenhuma branch ativa.');
+  if (branch === c.main || branch === c.develop) throw new Error(`Não envio direto para ${branch}: o processo pede PR.`);
+  const r = await git(dir, ['push', '-u', c.remote, branch]);
   if (!r.ok) throw new Error(why(r, 'O envio falhou'));
-  return { branch: s.branch };
+  return { branch };
 }
 
-// Brings main into the branch ("atualizar com a main"). Stops on conflict and leaves it to the dev.
-async function updateFromMain(dir, cfg) {
+// The branch a flow branch comes from: develop for fix/, main for feature/ and hotfix/.
+function baseOf(branch, cfg) {
   const c = defaults(cfg);
-  await requireClean(dir, 'atualizar com a main');
+  const info = parseBranch(branch);
+  return info ? KINDS[info.kind].base(c) : c.main;
+}
+
+// Brings the base branch into the current one ("atualizar com a main/develop"). Stops on conflict.
+async function updateFromBase(dir, cfg) {
+  const c = defaults(cfg);
+  const s = await requireClean(dir, 'atualizar a branch');
+  const base = baseOf(s.branch, c);
   await fetch(dir, c);
-  const r = await git(dir, ['merge', '--no-edit', `${c.remote}/${c.main}`]);
+  const r = await git(dir, ['merge', '--no-edit', `${c.remote}/${base}`]);
   if (!r.ok) {
     await git(dir, ['merge', '--abort']);
-    throw new Error(`Conflito ao trazer a ${c.main}. Nada foi alterado; resolva o conflito no seu editor (git merge ${c.remote}/${c.main}).`);
+    throw new Error(`Conflito ao trazer a ${base}. Nada foi alterado; resolva o conflito no seu editor (git merge ${c.remote}/${base}).`);
   }
-  return { note: 'Branch atualizada com a main. Lembre: branch que muda depois do teste volta para Em Teste.' };
+  return { note: `Branch atualizada com a ${base}. Lembre: branch que muda depois do teste volta para Em Teste.` };
 }
 
 async function remoteFull(dir, cfg) {
@@ -230,38 +239,40 @@ function prBody(info, base, c, template) {
     '- [ ] Aprovação do dev responsável do repositório (code review)',
     '- [ ] Aprovação do QA depois do teste da branch',
   ];
-  if (info.kind === 'hotfix') lines.push('', `Hotfix: este PR tem um par para \`${base === c.main ? c.develop : c.main}\`. Os dois precisam das aprovações.`);
   if (template) lines.push('', '---', '', template);
   lines.push('', `Refs: ${info.key}`);
   return lines.join('\n');
 }
 
 // "Finalizar": pushes and opens the PRs the process asks for. Never merges.
+// opts.branch finishes another local branch than the current one (used by the Branches view).
 async function finish(dir, cfg, opts = {}) {
   const c = defaults(cfg);
   const s = await status(dir);
-  const info = s.flow;
-  if (!info) throw new Error('A branch atual não é feature/, fix/ nem hotfix/ com o id do Jira.');
-  if (s.files.length) throw new Error(`Há ${s.files.length} arquivo(s) sem commit. Faça o commit antes de finalizar.`);
+  const branch = opts.branch || s.branch;
+  const info = parseBranch(branch);
+  if (!info) throw new Error(`${branch || 'A branch atual'} não é feature/, fix/ nem hotfix/ com o id do Jira.`);
+  if (branch === s.branch && s.files.length) throw new Error(`Há ${s.files.length} arquivo(s) sem commit. Faça o commit antes de finalizar.`);
+  if (!(await exists(dir, `refs/heads/${branch}`))) throw new Error(`A branch ${branch} não existe neste repositório.`);
   const full = await remoteFull(dir, c);
   if (!full) throw new Error('O remoto não é um repositório do GitHub.');
-  const p = await git(dir, ['push', '-u', c.remote, s.branch]);
+  const p = await git(dir, ['push', '-u', c.remote, branch]);
   if (!p.ok) throw new Error(`O envio falhou: ${why(p)}`);
 
   const title = (opts.title || '').trim() || `${info.key} ${info.slug.replace(/-/g, ' ')}`.trim();
-  const existing = await prsFor(dir, s.branch, c);
+  const existing = await prsFor(dir, branch, c);
   const results = [];
   for (const base of KINDS[info.kind].targets(c)) {
     const open = existing.find((x) => x.baseRefName === base && x.state === 'OPEN');
     if (open) { results.push({ base, url: open.url, number: open.number, existed: true }); continue; }
-    const r = await gh(['pr', 'create', '-R', full, '--base', base, '--head', s.branch,
-      '--title', info.kind === 'hotfix' ? `Hotfix ${title} → ${base}` : title,
-      '--body', prBody({ ...info, branch: s.branch }, base, c, prTemplate(dir)), ...(opts.draft ? ['--draft'] : [])], dir);
+    const r = await gh(['pr', 'create', '-R', full, '--base', base, '--head', branch,
+      '--title', info.kind === 'hotfix' ? `Hotfix ${title}` : title,
+      '--body', prBody({ ...info, branch }, base, c, prTemplate(dir)), ...(opts.draft ? ['--draft'] : [])], dir);
     if (!r.ok) { results.push({ base, error: why(r, 'Não deu para abrir o PR') }); continue; }
     const url = (r.stdout.match(/https:\/\/\S+\/pull\/\d+/) || [''])[0];
     results.push({ base, url, number: Number((url.match(/(\d+)$/) || [])[1]) || null, existed: false });
   }
-  return { branch: s.branch, results };
+  return { branch, results };
 }
 
 // "Fechar": when every PR of the branch is merged (or closed), go back to main and delete the local branch.
@@ -306,6 +317,40 @@ async function switchTo(dir, branch) {
   if (!r.ok) throw new Error(why(r));
 }
 
+// The flow branches of a Jira id in this repository, here and on GitHub (as of the last fetch).
+async function findByKey(dir, key, cfg) {
+  const c = defaults(cfg);
+  const k = String(key || '').trim().toUpperCase();
+  if (!KEY.test(k)) return [];
+  const r = await git(dir, ['for-each-ref', '--format=%(refname)', 'refs/heads', `refs/remotes/${c.remote}`]);
+  if (!r.ok) return [];
+  const names = new Set();
+  for (const ref of r.stdout.split(/\r?\n/).filter(Boolean)) {
+    const name = ref.startsWith('refs/heads/') ? ref.slice(11) : ref.slice(`refs/remotes/${c.remote}/`.length);
+    const info = parseBranch(name);
+    if (info && info.key === k) names.add(name);
+  }
+  return [...names];
+}
+
+// Where one branch stands in one repository: here, on GitHub, current, commits to send or to bring.
+async function branchState(dir, branch, cfg) {
+  const c = defaults(cfg);
+  const s = await status(dir);
+  const local = await exists(dir, `refs/heads/${branch}`);
+  const remote = await exists(dir, `refs/remotes/${c.remote}/${branch}`);
+  const out = { local, remote, current: s.branch === branch, files: s.branch === branch ? s.files.length : 0, dirty: s.files.length, currentBranch: s.branch, ahead: 0, behind: 0 };
+  if (local && remote) {
+    const r = await git(dir, ['rev-list', '--left-right', '--count', `refs/heads/${branch}...refs/remotes/${c.remote}/${branch}`]);
+    const m = r.ok ? /(\d+)\s+(\d+)/.exec(r.stdout) : null;
+    if (m) { out.ahead = Number(m[1]); out.behind = Number(m[2]); }
+  } else if (local) {
+    const r = await git(dir, ['rev-list', '--count', `refs/remotes/${c.remote}/${baseOf(branch, c)}..refs/heads/${branch}`]);
+    if (r.ok) out.ahead = Number(r.stdout.trim()) || 0;
+  }
+  return out;
+}
+
 async function discard(dir, files) {
   const list = Array.isArray(files) ? files : [];
   if (!list.length) throw new Error('Escolha os arquivos.');
@@ -315,6 +360,6 @@ async function discard(dir, files) {
 
 module.exports = {
   KINDS, COMMIT_TYPES, defaults, slugify, branchName, parseBranch, readInput,
-  status, localBranches, fetch, start, commit, commitMessage, push, updateFromMain,
-  remoteFull, prsFor, prTemplate, finish, close, pull, switchTo, discard,
+  status, localBranches, exists, fetch, start, commit, commitMessage, push, baseOf, updateFromBase,
+  remoteFull, prsFor, prTemplate, finish, close, pull, switchTo, discard, findByKey, branchState,
 };

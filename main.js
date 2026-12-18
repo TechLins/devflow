@@ -3,7 +3,7 @@
 
 const path = require('path');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, shell, ipcMain, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, shell, ipcMain, dialog } = require('electron');
 
 // Apps opened from the Dock or a launcher don't get the shell PATH: add the usual places of git and gh.
 if (process.platform !== 'win32') {
@@ -16,14 +16,11 @@ const flow = require('./core/flow');
 const repos = require('./core/repos');
 const inbox = require('./core/inbox');
 const github = require('./core/github');
-const jira = require('./core/jira');
-const secret = require('./core/secret');
 
 const ICONS = path.join(__dirname, 'icons');
 const icon = (name) => nativeImage.createFromPath(path.join(ICONS, name));
 const cfgDir = () => process.env.DEVFLOW_CONFIG_DIR || app.getPath('userData');
 const cfg = () => config.read(cfgDir());
-const jiraAuth = secret.create(cfgDir, safeStorage);
 
 let win = null;
 let tray = null;
@@ -197,9 +194,9 @@ const handlers = {
     return out;
   },
   'flow:commit': ({ dir, fields, files }) => flow.commit(dir, fields, files),
-  'flow:push': (dir) => flow.push(dir, cfg()),
-  'flow:update': (dir) => flow.updateFromMain(dir, cfg()),
-  'flow:finish': ({ dir, title, draft }) => flow.finish(dir, cfg(), { title, draft }),
+  'flow:push': (arg) => (typeof arg === 'string' ? flow.push(arg, cfg()) : flow.push(arg.dir, cfg(), arg.branch)),
+  'flow:update': (dir) => flow.updateFromBase(dir, cfg()),
+  'flow:finish': ({ dir, branch, title, draft }) => flow.finish(dir, cfg(), { branch, title, draft }),
   'flow:close': ({ dir, branch }) => flow.close(dir, branch, cfg()),
   'flow:switch': ({ dir, branch }) => flow.switchTo(dir, branch),
   'flow:pull': (dir) => flow.pull(dir, cfg()),
@@ -215,13 +212,34 @@ const handlers = {
   'inbox:get': () => box,
   'inbox:check': () => check(),
   'open:url': (url) => openExternal(url),
-  'jira:auth': () => jiraAuth.info(),
-  'jira:setAuth': (a) => jiraAuth.write(a || {}),
-  'jira:test': async () => jira.me(cfg(), await jiraAuth.read()),
-  'jira:issue': async (key) => {
-    const r = await jira.issue(cfg(), await jiraAuth.read(), key);
-    const p = r.branch ? flow.parseBranch(r.branch) : null;
-    return { ...r, branchKind: p ? p.kind : '' };
+  // Every flow branch of this computer, with the repositories that have it.
+  'branches:all': async () => {
+    const list = await repos.scan(cfg().folders, cfg());
+    const map = new Map();
+    await Promise.all(list.filter((r) => !r.error).map(async (r) => {
+      for (const b of await flow.localBranches(r.dir)) {
+        const info = flow.parseBranch(b);
+        if (!info) continue;
+        if (!map.has(b)) map.set(b, { branch: b, ...info, repos: [] });
+        map.get(b).repos.push({ dir: r.dir, name: r.name, current: r.branch === b });
+      }
+    }));
+    const out = [...map.values()];
+    out.forEach((x) => x.repos.sort((a, b) => a.name.localeCompare(b.name)));
+    return out.sort((a, b) => a.key.localeCompare(b.key, undefined, { numeric: true }) || a.branch.localeCompare(b.branch));
+  },
+  'branch:state': async ({ dir, branch }) => ({ ...(await flow.branchState(dir, branch, cfg())), prs: await flow.prsFor(dir, branch, cfg()) }),
+  // The branches of a Jira id already in the repositories (here or on GitHub, as of the last fetch).
+  'branch:find': async (key) => {
+    const list = await repos.scan(cfg().folders, cfg());
+    const map = new Map();
+    for (const r of list.filter((x) => !x.error)) {
+      for (const b of await flow.findByKey(r.dir, key, cfg())) {
+        if (!map.has(b)) map.set(b, { branch: b, ...flow.parseBranch(b), repos: [] });
+        map.get(b).repos.push(r.name);
+      }
+    }
+    return [...map.values()];
   },
 };
 
