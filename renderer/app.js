@@ -181,6 +181,7 @@ document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () 
 $('reload').addEventListener('click', () => loadRepos());
 devflow.on('nav', (v) => go(v));
 devflow.on('update', (u) => { state.upd = u; drawUpdate(); });
+devflow.on('sync', () => { const hm = findTab('home'); if (hm && hm.drawSync) hm.drawSync(); });
 devflow.on('inbox', (b) => {
   state.inbox = b; updateBadge();
   const t = findTab('review'); if (t && t.loaded) loadTab(t);
@@ -252,8 +253,10 @@ async function renderHome(main, t) {
     close: card('Prontas para fechar', 'Os PRs já tiveram merge: apague a branch deste computador.'),
     attn: card('Atenção'),
     jira: card('Minhas issues no Jira', 'Abertas e atribuídas a você.'),
+    sync: card('Levar a main para a develop', 'Só para o devops. Hotfix e release que já entraram na main e ainda não estão na develop: merge direto, sem PR. A sua branch e as suas alterações não mudam.'),
   };
   C.jira.el.hidden = true;
+  C.sync.el.hidden = true;
   let work = null;
   const spin = (c, text) => c.body.replaceChildren(h('div', { class: 'hint' }, h('span', { class: 'spin' }), ` ${text}`));
   const empty = (c, text) => c.body.replaceChildren(h('div', { class: 'empty small' }, text));
@@ -387,6 +390,45 @@ async function renderHome(main, t) {
           : repoFor() ? h('button', { class: 'btn', title: i.branch ? `Branch: ${i.branch}` : 'Sem campo Branch: o DevFlow monta pelo id e o título', onclick: () => startDialog(i.branchKind || (/bug/i.test(i.type) ? 'fix' : 'feature'), repoFor(), i.branch || i.key) }, 'Iniciar') : null)))));
   }
 
+  // Devops only: the card appears when the dev may merge main into develop in some repository.
+  async function drawSync() {
+    let list;
+    try { list = await call('sync:list'); } catch { list = []; }
+    C.sync.el.hidden = !list.length;
+    if (!list.length) return;
+    const late = list.filter((x) => x.ahead);
+    C.sync.count.textContent = late.length;
+    const doOne = async (x, row) => {
+      const st = row.querySelector('.st');
+      row.classList.add('loading');
+      try {
+        const r = await call('sync:run', { dir: x.dir });
+        if (r.canceled) return 'canceled';
+        st.replaceChildren(h('span', { class: 'ok' }, 'feito'));
+        toast(`${x.name}: ${r.note}`);
+        x.ahead = 0;
+        row.querySelector('.act').replaceChildren();
+        C.sync.count.textContent = list.filter((y) => y.ahead).length;
+        refreshRepoTab(x.dir);
+        return true;
+      } catch (e) { st.replaceChildren(h('span', { class: 'bad' }, e.message)); return false; } finally { row.classList.remove('loading'); }
+    };
+    const rows = list.map((x) => {
+      const row = h('div', { class: 'ditem' }, h('a', { onclick: () => go('repo', x.dir) }, x.name),
+        h('span', { class: 'grow st' }, x.error ? h('span', { class: 'bad' }, x.error) : x.ahead
+          ? h('span', null, h('span', { class: 'warn' }, `${x.ahead} commit(s) da main fora da develop`), x.items.length ? h('span', { class: 'muted' }, ` · ${x.items.join(', ')}`) : null)
+          : h('span', { class: 'muted' }, 'em dia')),
+        h('span', { class: 'act' }));
+      if (x.ahead && !x.error) row.querySelector('.act').append(h('button', { class: 'btn', 'data-busy': 'Fazendo merge...', onclick: (e) => busy(e.currentTarget, () => doOne(x, row)) }, 'Merge na develop'));
+      return { x, row };
+    });
+    C.sync.more.replaceChildren(late.length > 1 ? h('button', { class: 'btn', 'data-busy': 'Fazendo merge...', onclick: (e) => busy(e.currentTarget, async () => {
+      for (const { x, row } of rows.filter((y) => y.x.ahead && !y.x.error)) { if ((await doOne(x, row)) === 'canceled') break; }
+    }) }, 'Fazer em todos') : '');
+    C.sync.body.replaceChildren(...rows.map((y) => y.row));
+  }
+  t.drawSync = drawSync;
+
   const drawAll = () => { drawKpis(); drawReview(); drawMine(); drawWork(); drawClose(); drawAttn(); };
   const reload = async (withInbox) => {
     const cards = [C.work, C.close, C.attn].concat(withInbox ? [C.review, C.mine] : []);
@@ -398,13 +440,14 @@ async function renderHome(main, t) {
     t.at = Date.now();
     drawAll();
     drawJira();
+    drawSync();
   };
   t.reload = () => reload(false);
   t.drawInbox = () => { drawKpis(); drawReview(); drawMine(); };
   main.append(h('div', { class: 'row' }, h('h1', null, 'Início'), h('span', { class: 'spacer' }), when,
     h('button', { class: 'btn', title: 'Lê de novo os repositórios e os PRs', 'data-busy': 'Atualizando...', onclick: (e) => busy(e.currentTarget, () => reload(true)) }, '↻ Atualizar')),
   h('div', { class: 'sub' }, 'O que fazer agora e como está o seu trabalho na TechLins.'), kpis,
-  h('div', { class: 'dgrid' }, C.review.el, C.mine.el, C.work.el, C.close.el, C.attn.el, C.jira.el));
+  h('div', { class: 'dgrid' }, C.sync.el, C.review.el, C.mine.el, C.work.el, C.close.el, C.attn.el, C.jira.el));
   drawAll();
   // Updates by itself on the interval of Configurações, only while this tab is on screen.
   clearInterval(t.timer);
@@ -1108,9 +1151,22 @@ async function renderSettings(main) {
     h('div', { class: 'hint' }, 'Exemplos: Claude Code: claude -p · Ollama (roda no seu PC): ollama run llama3 · Outra IA de terminal que leia o texto pela entrada padrão e responda no terminal.'),
     h('div', { class: 'hint warn' }, 'O diff é código da empresa: com IA na nuvem (Claude, Copilot...) ele sai do seu PC. Com IA local (Ollama) não sai. Use só a IA que a empresa liberou.')));
 
+  const devTeam = h('input', { type: 'text', value: c.devopsTeam || '', placeholder: 'opcional, ex.: devops' });
+  const autoSync = h('input', { type: 'checkbox', checked: Boolean(c.autoSync), disabled: true });
+  const devState = h('div', { class: 'hint' }, h('span', { class: 'spin' }), ' Conferindo a sua permissão...');
+  call('sync:can').then((can) => {
+    autoSync.disabled = !can;
+    devState.textContent = can ? 'Você pode levar a main para a develop nos repositórios em que é devops: o card aparece no Início.' : 'Você não tem permissão de devops (admin ou maintain) nos repositórios: nada muda para você.';
+  }).catch(() => { devState.textContent = ''; });
+  main.append(section('devops', [h('strong', null, 'Devops: levar a main para a develop'), h('span', { class: 'pill' }, 'só devops')], { open: false },
+    h('div', { class: 'hint' }, 'Depois que um hotfix/ ou release/ entra na main, o devops faz o merge da main direto na develop, sem PR. Quem pode: admin ou maintain no repositório da TechLins; com o time preenchido, só quem é do time no GitHub. A conta precisa poder passar pela proteção (bypass) da develop.'),
+    h('div', { class: 'form', style: 'margin-top:10px' }, h('label', null, 'Time do devops'), devTeam,
+      h('label', null, ''), h('label', { class: 'row' }, autoSync, 'Fazer sozinho: ao ver hotfix ou release novos na main, faz o merge na develop e avisa (a cada 10 minutos)')),
+    devState));
+
   main.append(h('div', { class: 'row', style: 'margin-top:16px' }, h('span', { class: 'spacer' }),
     h('button', { class: 'btn primary', onclick: (e) => busy(e.currentTarget, async () => {
-      state.cfg = await call('config:set', { folders, main: mainB.value.trim(), develop: devB.value.trim(), remote: remote.value.trim(), jiraUrl: jira.value.trim(), jiraBranchField: jiraField.value.trim(), checkEveryMin: Number(every.value), notify: notify.checked, aiCommand: aiCmd.value.trim() });
+      state.cfg = await call('config:set', { folders, main: mainB.value.trim(), develop: devB.value.trim(), remote: remote.value.trim(), jiraUrl: jira.value.trim(), jiraBranchField: jiraField.value.trim(), checkEveryMin: Number(every.value), notify: notify.checked, aiCommand: aiCmd.value.trim(), devopsTeam: devTeam.value.trim(), autoSync: autoSync.checked });
       await saveJira();
       jiraToken.value = '';
       toast('Configurações salvas.');

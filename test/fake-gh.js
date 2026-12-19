@@ -36,5 +36,11 @@ if (args[0] === 'search' && args[1] === 'prs') {
   out([]);
 }
 if (args[0] === 'api' && args[1] === 'user') out('dev\n');
+// Permission of the dev on a repository, and devops team membership (DEVFLOW_FAKE_ROLE / DEVFLOW_FAKE_TEAM).
+if (args[0] === 'api' && /\/collaborators\/dev\/permission$/.test(args[1] || '')) out({ permission: 'write', role_name: process.env.DEVFLOW_FAKE_ROLE || 'write' });
+if (args[0] === 'api' && /^orgs\/[^/]+\/teams\/([^/]+)\/memberships\/dev$/.test(args[1] || '')) {
+  if (process.env.DEVFLOW_FAKE_TEAM && args[1].includes(`/teams/${process.env.DEVFLOW_FAKE_TEAM}/`)) out({ state: 'active' });
+  process.stderr.write('Not Found'); process.exit(1);
+}
 if (args[0] === 'merge-all') { const d = read(); d.prs.forEach((p) => { p.state = 'MERGED'; }); save(d); out('ok'); }
 process.stderr.write('fake gh: unknown ' + args.join(' ')); process.exit(1);

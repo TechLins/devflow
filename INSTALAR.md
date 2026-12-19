@@ -94,6 +94,20 @@ O dev nunca faz merge: o DevFlow só abre o PR. O merge é do PO.
 
 Fechar a janela deixa o DevFlow no ícone perto do relógio, avisando quando chega PR para você revisar. Para sair, use o menu desse ícone.
 
+## Devops: levar a main para a develop
+
+Depois que um hotfix/ ou release/ entra na main, a develop precisa receber a main. O DevFlow faz isso direto, sem PR, só para o devops.
+
+- **Quem vê:** quem tem permissão admin ou maintain no repositório da TechLins. Se em **Configurações → Devops** o time estiver preenchido (ex.: `devops`), vale quem é desse time no GitHub. Para os outros devs nada aparece.
+- **Card no Início, "Levar a main para a develop":** mostra por repositório quantos commits da main não estão na develop e quais hotfix/release entraram. Use **Merge na develop** em um repositório ou **Fazer em todos**.
+- **Como faz:**
+  - O DevFlow trabalha numa cópia temporária da develop, então a sua branch atual e as suas alterações não mudam.
+  - Faz `git merge --no-ff` da main e envia para a develop.
+  - Na primeira vez, pede confirmação.
+- **Conflito:** nada é enviado e o card mostra os arquivos para resolver na mão.
+- **Envio recusado:** a sua conta precisa poder passar pela proteção (bypass) da develop no GitHub.
+- **Automático (opcional, desligado por padrão):** em Configurações → Devops, marque **Fazer sozinho**. A cada 10 minutos, se entrou hotfix ou release novo na main, o DevFlow faz o merge na develop e avisa. Conflito vira aviso.
+
 ## Atualizar
 
 A partir da 0.5.0, o DevFlow confere sozinho (ao abrir e a cada 4 horas) se saiu versão nova e mostra o aviso **"DevFlow x.y.z disponível"** no menu à esquerda, com o botão **Atualizar agora**. Também dá para conferir em Configurações → **Verificar atualização**.

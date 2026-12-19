@@ -21,6 +21,7 @@ const updater = require('./core/updater');
 const jira = require('./core/jira');
 const ai = require('./core/ai');
 const dash = require('./core/dash');
+const sync = require('./core/sync');
 const secret = require('./core/secret');
 
 // Where the new versions are published (Releases). Read through the dev's gh login.
@@ -90,6 +91,65 @@ function start() {
   schedule();
   setTimeout(checkUpdate, 15000);
   setInterval(checkUpdate, UPDATE_EVERY_MS);
+  setTimeout(autoSync, 60000);
+  setInterval(autoSync, SYNC_EVERY_MS);
+}
+
+// ---------- devops: main into develop ----------
+// Only for who may (admin/maintain, or the devops team of Configurações). Permissions are read once per session.
+
+const SYNC_EVERY_MS = 10 * 60 * 1000;
+const syncCan = new Map();
+const syncFailed = new Map(); // dir -> what already failed (one notification per problem)
+let syncBusy = false;
+
+async function syncRepos() {
+  const c = cfg();
+  const list = (await repos.scan(c.folders, c)).filter((r) => !r.error);
+  const ok = await Promise.all(list.map(async (r) => {
+    const key = `${c.devopsTeam || ''}|${r.full}`;
+    if (!syncCan.has(key)) syncCan.set(key, await sync.canSync(r.full, c).catch(() => false));
+    return syncCan.get(key);
+  }));
+  return list.filter((_r, i) => ok[i]);
+}
+
+function notify(title, body) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, icon: path.join(ICONS, 'icon.png') });
+  n.on('click', () => { show(); if (win) win.webContents.send('nav', 'home'); });
+  n.show();
+}
+
+async function syncOne(dir) {
+  const r = await sync.mergeMainIntoDevelop(dir, cfg());
+  syncFailed.delete(dir);
+  return r;
+}
+
+// Automatic mode (off by default): after a hotfix/ or release/ enters main, merges it into develop and notifies.
+async function autoSync() {
+  if (!cfg().autoSync || syncBusy) return;
+  syncBusy = true;
+  try {
+    for (const r of await syncRepos()) {
+      let p;
+      try { p = await sync.pending(r.dir, cfg()); } catch { continue; }
+      if (!p.ahead || !p.fromHotfixOrRelease) continue;
+      const what = `${p.ahead}:${p.items.join(',')}`;
+      if (syncFailed.get(r.dir) === what) continue;
+      try {
+        const res = await syncOne(r.dir);
+        notify(`${r.name}: main levada para a develop`, res.note);
+      } catch (e) {
+        syncFailed.set(r.dir, what);
+        notify(`${r.name}: não deu para levar a main para a develop`, e.message);
+      }
+    }
+  } finally {
+    syncBusy = false;
+    if (win) win.webContents.send('sync', null);
+  }
 }
 
 // ---------- updates ----------
@@ -247,6 +307,24 @@ const handlers = {
   'github:login': () => openLoginTerminal(),
   'config:get': () => cfg(),
   'config:set': (patch) => { const c = config.write(cfgDir(), patch || {}); schedule(); return { ...c, org: ORG }; },
+  'sync:can': async () => (await syncRepos()).length > 0,
+  'sync:list': async () => Promise.all((await syncRepos()).map(async (r) => {
+    try { return { dir: r.dir, name: r.name, ...(await sync.pending(r.dir, cfg())) }; } catch (e) { return { dir: r.dir, name: r.name, error: e.message }; }
+  })),
+  'sync:run': async ({ dir }) => {
+    if (!(await syncRepos()).some((r) => r.dir === dir)) throw new Error('Só o devops (admin ou maintain no repositório) pode levar a main para a develop.');
+    if (!cfg().syncConfirmed) {
+      const c = cfg();
+      const a = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['Fazer o merge', 'Cancelar'], defaultId: 1, cancelId: 1,
+        message: `Fazer o merge da ${c.main} direto na ${c.develop}, sem PR?`,
+        detail: `O DevFlow faz o merge numa cópia temporária e envia para a ${c.develop}. A sua branch atual e as suas alterações não mudam. Se houver conflito, nada é enviado. Esta pergunta aparece só na primeira vez.`,
+      });
+      if (a.response !== 0) return { canceled: true };
+      config.write(cfgDir(), { syncConfirmed: true });
+    }
+    return syncOne(dir);
+  },
   'folder:pick': async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pasta com os seus repositórios' });
     return r.canceled ? null : r.filePaths[0];
