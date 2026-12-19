@@ -99,7 +99,11 @@ Fechar a janela deixa o DevFlow no ícone perto do relógio, avisando quando che
 Depois que um hotfix/ ou release/ entra na main, a develop precisa receber a main. O DevFlow faz isso direto, sem PR, só para o devops.
 
 - **Quem vê:** quem tem permissão admin ou maintain no repositório da TechLins. Se em **Configurações → Devops** o time estiver preenchido (ex.: `devops`), vale quem é desse time no GitHub. Para os outros devs nada aparece.
-- **Card no Início, "Levar a main para a develop":** mostra por repositório quantos commits da main não estão na develop e quais hotfix/release entraram. Use **Merge na develop** em um repositório ou **Fazer em todos**.
+- **Card no Início, "Levar a main para a develop":**
+  - **Por branch (padrão):** uma linha por hotfix/ ou release/, da mais antiga para a mais nova, com todos os repositórios em que ela entrou na main e ainda falta na develop.
+  - **Merge na develop:** leva aquela branch para a develop em todos esses repositórios de uma vez. O resultado aparece em cada repositório: feito, conflito ou recusado.
+  - Se no mesmo repositório houver hotfix/release mais antigos ainda pendentes, a linha avisa que eles vêm junto.
+  - A visão **por repositório** continua disponível no mesmo card, e **Fazer em todos** leva a main inteira.
 - **Como faz:**
   - O DevFlow trabalha numa cópia temporária da develop, então a sua branch atual e as suas alterações não mudam.
   - Faz `git merge --no-ff` da main e envia para a develop.

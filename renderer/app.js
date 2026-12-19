@@ -390,42 +390,85 @@ async function renderHome(main, t) {
           : repoFor() ? h('button', { class: 'btn', title: i.branch ? `Branch: ${i.branch}` : 'Sem campo Branch: o DevFlow monta pelo id e o título', onclick: () => startDialog(i.branchKind || (/bug/i.test(i.type) ? 'fix' : 'feature'), repoFor(), i.branch || i.key) }, 'Iniciar') : null)))));
   }
 
-  // Devops only: the card appears when the dev may merge main into develop in some repository.
+  // Devops only. Default view: one row per hotfix/release branch with the repositories where it entered main
+  // (same name) and is not in develop yet; the other view is one row per repository.
   async function drawSync() {
     let list;
     try { list = await call('sync:list'); } catch { list = []; }
     C.sync.el.hidden = !list.length;
     if (!list.length) return;
-    const late = list.filter((x) => x.ahead);
-    C.sync.count.textContent = late.length;
-    const doOne = async (x, row) => {
-      const st = row.querySelector('.st');
-      row.classList.add('loading');
-      try {
-        const r = await call('sync:run', { dir: x.dir });
-        if (r.canceled) return 'canceled';
-        st.replaceChildren(h('span', { class: 'ok' }, 'feito'));
-        toast(`${x.name}: ${r.note}`);
-        x.ahead = 0;
-        row.querySelector('.act').replaceChildren();
-        C.sync.count.textContent = list.filter((y) => y.ahead).length;
-        refreshRepoTab(x.dir);
-        return true;
-      } catch (e) { st.replaceChildren(h('span', { class: 'bad' }, e.message)); return false; } finally { row.classList.remove('loading'); }
+    const msgs = new Map(); // `${dir}|${branch}` -> result shown in the row
+    let view = localStorage.getItem('syncView') || 'branch';
+    const reloadList = async () => { try { list = await call('sync:list'); } catch { /* keep the old one */ } };
+    const result = (r, e) => (e ? h('span', { class: 'bad' }, e.message) : r.merged ? h('span', { class: 'ok' }, 'feito') : h('span', { class: 'muted' }, r.note));
+    // Runs the merges one after the other; stops if the dev cancels the first confirmation.
+    const run = async (jobs) => {
+      const done = [];
+      for (const j of jobs) {
+        let r = null;
+        let err = null;
+        try { r = await call('sync:run', { dir: j.x.dir, sha: j.sha, branch: j.branch }); } catch (e) { err = e; }
+        if (r && r.canceled) break;
+        msgs.set(`${j.x.dir}|${j.branch || ''}`, result(r || {}, err));
+        if (r && r.merged) { done.push(j.x.name); refreshRepoTab(j.x.dir); }
+        draw();
+      }
+      await reloadList();
+      draw();
+      if (done.length) toast(`Merge na develop enviado em: ${done.join(', ')}.`);
     };
-    const rows = list.map((x) => {
-      const row = h('div', { class: 'ditem' }, h('a', { onclick: () => go('repo', x.dir) }, x.name),
-        h('span', { class: 'grow st' }, x.error ? h('span', { class: 'bad' }, x.error) : x.ahead
-          ? h('span', null, h('span', { class: 'warn' }, `${x.ahead} commit(s) da main fora da develop`), x.items.length ? h('span', { class: 'muted' }, ` · ${x.items.join(', ')}`) : null)
-          : h('span', { class: 'muted' }, 'em dia')),
-        h('span', { class: 'act' }));
-      if (x.ahead && !x.error) row.querySelector('.act').append(h('button', { class: 'btn', 'data-busy': 'Fazendo merge...', onclick: (e) => busy(e.currentTarget, () => doOne(x, row)) }, 'Merge na develop'));
-      return { x, row };
-    });
-    C.sync.more.replaceChildren(late.length > 1 ? h('button', { class: 'btn', 'data-busy': 'Fazendo merge...', onclick: (e) => busy(e.currentTarget, async () => {
-      for (const { x, row } of rows.filter((y) => y.x.ahead && !y.x.error)) { if ((await doOne(x, row)) === 'canceled') break; }
-    }) }, 'Fazer em todos') : '');
-    C.sync.body.replaceChildren(...rows.map((y) => y.row));
+    const btn = (label, jobs) => h('button', { class: 'btn', 'data-busy': 'Fazendo merge...', onclick: (e) => busy(e.currentTarget, () => run(jobs)) }, label);
+
+    function byBranch() {
+      const groups = new Map();
+      for (const x of list.filter((y) => y.ahead && !y.error)) {
+        for (const it of x.items) {
+          if (!groups.has(it.branch)) groups.set(it.branch, { branch: it.branch, at: it.at, repos: [] });
+          const g = groups.get(it.branch);
+          if (it.at < g.at) g.at = it.at;
+          g.repos.push({ x, it, before: x.items.filter((o) => o.at < it.at).map((o) => o.branch) });
+        }
+      }
+      const rows = [...groups.values()].sort((a, b) => a.at.localeCompare(b.at)).map((g) => {
+        const kind = /^hotfix\//.test(g.branch) ? 'hotfix' : 'release';
+        return h('div', { class: 'ditem col' },
+          h('div', { class: 'row' }, h('span', { class: `pill ${kind}` }, kind === 'hotfix' ? 'Hotfix' : 'Release'), h('span', { class: 'mono grow' }, g.branch),
+            h('span', { class: 'muted' }, `merge na main há ${age(g.at)}`),
+            btn(g.repos.length > 1 ? `Merge na develop (${g.repos.length} repositórios)` : 'Merge na develop', g.repos.map((r) => ({ x: r.x, sha: r.it.sha, branch: g.branch })))),
+          ...g.repos.map((r) => h('div', { class: 'row sub-row' }, h('a', { onclick: () => go('repo', r.x.dir) }, r.x.name),
+            msgs.get(`${r.x.dir}|${g.branch}`) || h('span', { class: 'warn' }, 'falta na develop'),
+            r.before.length ? h('span', { class: 'muted' }, `· vem junto: ${r.before.join(', ')}`) : null)));
+      });
+      const other = list.filter((x) => x.ahead && !x.error && !x.items.length);
+      if (other.length) {
+        rows.push(h('div', { class: 'ditem col' }, h('div', { class: 'row' }, h('span', { class: 'grow muted' }, 'Commits na main sem hotfix/ ou release/'), btn('Merge na develop', other.map((x) => ({ x })))),
+          ...other.map((x) => h('div', { class: 'row sub-row' }, h('a', { onclick: () => go('repo', x.dir) }, x.name), msgs.get(`${x.dir}|`) || h('span', { class: 'warn' }, `${x.ahead} commit(s)`)))));
+      }
+      return rows;
+    }
+
+    function byRepo() {
+      return list.filter((x) => x.ahead || x.error).map((x) => h('div', { class: 'ditem' }, h('a', { onclick: () => go('repo', x.dir) }, x.name),
+        h('span', { class: 'grow' }, x.error ? h('span', { class: 'bad' }, x.error)
+          : msgs.get(`${x.dir}|`) || h('span', null, h('span', { class: 'warn' }, `${x.ahead} commit(s) da main fora da develop`), x.items.length ? h('span', { class: 'muted' }, ` · ${x.items.map((i) => i.branch).join(', ')}`) : null)),
+        x.error ? null : btn('Merge na develop', [{ x }])));
+    }
+
+    function draw() {
+      const late = list.filter((x) => x.ahead && !x.error);
+      const branches = new Set(late.flatMap((x) => x.items.map((i) => i.branch)));
+      C.sync.count.textContent = view === 'branch' ? branches.size + (late.some((x) => !x.items.length) ? 1 : 0) : late.length;
+      const toggle = h('span', { class: 'seg' },
+        h('button', { type: 'button', class: view === 'branch' ? 'on' : '', onclick: () => { view = 'branch'; localStorage.setItem('syncView', view); draw(); } }, 'por branch'),
+        h('button', { type: 'button', class: view === 'repo' ? 'on' : '', onclick: () => { view = 'repo'; localStorage.setItem('syncView', view); draw(); } }, 'por repositório'));
+      C.sync.more.replaceChildren(toggle, late.length > 1 ? btn('Fazer em todos', late.map((x) => ({ x }))) : '');
+      const rows = view === 'branch' ? byBranch() : byRepo();
+      const errors = view === 'branch' ? list.filter((x) => x.error).map((x) => h('div', { class: 'ditem' }, h('a', { onclick: () => go('repo', x.dir) }, x.name), h('span', { class: 'bad grow' }, x.error))) : [];
+      const ok = list.filter((x) => !x.ahead && !x.error);
+      C.sync.body.replaceChildren(...(rows.length || errors.length ? [...rows, ...errors] : [h('div', { class: 'empty small' }, 'A develop já tem tudo da main em todos os repositórios.')]),
+        ok.length && (rows.length || errors.length) ? h('div', { class: 'hint', style: 'margin-top:6px' }, `Em dia: ${ok.map((x) => x.name).join(', ')}.`) : null);
+    }
+    draw();
   }
   t.drawSync = drawSync;
 

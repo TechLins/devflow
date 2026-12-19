@@ -121,8 +121,8 @@ function notify(title, body) {
   n.show();
 }
 
-async function syncOne(dir) {
-  const r = await sync.mergeMainIntoDevelop(dir, cfg());
+async function syncOne(dir, opts) {
+  const r = await sync.mergeMainIntoDevelop(dir, cfg(), opts);
   syncFailed.delete(dir);
   return r;
 }
@@ -136,10 +136,12 @@ async function autoSync() {
       let p;
       try { p = await sync.pending(r.dir, cfg()); } catch { continue; }
       if (!p.ahead || !p.fromHotfixOrRelease) continue;
-      const what = `${p.ahead}:${p.items.join(',')}`;
+      const what = `${p.ahead}:${p.items.map((x) => x.branch).join(',')}`;
       if (syncFailed.get(r.dir) === what) continue;
       try {
-        const res = await syncOne(r.dir);
+        // Up to the newest hotfix/release merged into main (the older ones come along).
+        const last = p.items[p.items.length - 1];
+        const res = await syncOne(r.dir, { sha: last.sha, branch: last.branch });
         notify(`${r.name}: main levada para a develop`, res.note);
       } catch (e) {
         syncFailed.set(r.dir, what);
@@ -311,7 +313,7 @@ const handlers = {
   'sync:list': async () => Promise.all((await syncRepos()).map(async (r) => {
     try { return { dir: r.dir, name: r.name, ...(await sync.pending(r.dir, cfg())) }; } catch (e) { return { dir: r.dir, name: r.name, error: e.message }; }
   })),
-  'sync:run': async ({ dir }) => {
+  'sync:run': async ({ dir, sha, branch }) => {
     if (!(await syncRepos()).some((r) => r.dir === dir)) throw new Error('Só o devops (admin ou maintain no repositório) pode levar a main para a develop.');
     if (!cfg().syncConfirmed) {
       const c = cfg();
@@ -323,7 +325,7 @@ const handlers = {
       if (a.response !== 0) return { canceled: true };
       config.write(cfgDir(), { syncConfirmed: true });
     }
-    return syncOne(dir);
+    return syncOne(dir, { sha, branch });
   },
   'folder:pick': async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pasta com os seus repositórios' });
