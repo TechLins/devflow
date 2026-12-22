@@ -265,6 +265,7 @@ async function renderHome(main, t) {
   };
   C.jira.el.hidden = true;
   C.sync.el.hidden = true;
+  C.sync.el.classList.add('wide'); // full width: hotfix/release names are long
   let work = null;
   const spin = (c, text) => c.body.replaceChildren(h('div', { class: 'hint' }, h('span', { class: 'spin' }), ` ${text}`));
   const empty = (c, text) => c.body.replaceChildren(h('div', { class: 'empty small' }, text));
@@ -406,6 +407,7 @@ async function renderHome(main, t) {
     C.sync.el.hidden = !list.length;
     if (!list.length) return;
     const msgs = new Map(); // `${dir}|${branch}` -> result shown in the row
+    const kept = new Map(); // rows already merged: they stay in their branch line, with "feito", after the list reloads
     let view = localStorage.getItem('syncView') || 'branch';
     const reloadList = async () => { try { list = await call('sync:list'); } catch { /* keep the old one */ } };
     const result = (r, e) => (e ? h('span', { class: 'bad' }, e.message) : r.merged ? h('span', { class: 'ok' }, 'feito') : h('span', { class: 'muted' }, r.note));
@@ -418,7 +420,12 @@ async function renderHome(main, t) {
         try { r = await call('sync:run', { dir: j.x.dir, sha: j.sha, branch: j.branch }); } catch (e) { err = e; }
         if (r && r.canceled) break;
         msgs.set(`${j.x.dir}|${j.branch || ''}`, result(r || {}, err));
-        if (r && r.merged) { done.push(j.x.name); refreshRepoTab(j.x.dir); }
+        if (r && r.merged) {
+          done.push(j.x.name);
+          refreshRepoTab(j.x.dir);
+          const it = j.branch && j.x.items.find((i) => i.branch === j.branch);
+          if (it) kept.set(`${j.x.dir}|${j.branch}`, { x: j.x, it, before: [] });
+        }
         draw();
       }
       await reloadList();
@@ -437,12 +444,21 @@ async function renderHome(main, t) {
           g.repos.push({ x, it, before: x.items.filter((o) => o.at < it.at).map((o) => o.branch) });
         }
       }
+      for (const [key, k] of kept) {
+        if (!groups.has(k.it.branch)) groups.set(k.it.branch, { branch: k.it.branch, at: k.it.at, repos: [] });
+        const g = groups.get(k.it.branch);
+        if (!g.repos.some((r) => `${r.x.dir}|${g.branch}` === key)) g.repos.push(k);
+      }
       const rows = [...groups.values()].sort((a, b) => a.at.localeCompare(b.at)).map((g) => {
         const kind = /^hotfix\//.test(g.branch) ? 'hotfix' : 'release';
         return h('div', { class: 'ditem col' },
           h('div', { class: 'row' }, h('span', { class: `pill ${kind}` }, kind === 'hotfix' ? 'Hotfix' : 'Release'), h('span', { class: 'mono grow' }, g.branch),
             h('span', { class: 'muted' }, `merge na main há ${age(g.at)}`),
-            btn(g.repos.length > 1 ? `Merge na develop (${g.repos.length} repositórios)` : 'Merge na develop', g.repos.map((r) => ({ x: r.x, sha: r.it.sha, branch: g.branch })))),
+            (() => {
+              const left = g.repos.filter((r) => !kept.has(`${r.x.dir}|${g.branch}`));
+              if (!left.length) return h('span', { class: 'ok' }, 'na develop');
+              return btn(left.length > 1 ? `Merge na develop (${left.length} repositórios)` : 'Merge na develop', left.map((r) => ({ x: r.x, sha: r.it.sha, branch: g.branch })));
+            })()),
           ...g.repos.map((r) => h('div', { class: 'row sub-row' }, h('a', { onclick: () => go('repo', r.x.dir) }, r.x.name),
             msgs.get(`${r.x.dir}|${g.branch}`) || h('span', { class: 'warn' }, 'falta na develop'),
             r.before.length ? h('span', { class: 'muted' }, `· vem junto: ${r.before.join(', ')}`) : null)));

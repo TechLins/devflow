@@ -138,3 +138,4 @@ textarea { min-height: 60px; resize: vertical; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-right: 8px; }
 .seg button { border: none; background: none; color: var(--muted); padding: 3px 10px; cursor: pointer; font-size: 12px; }
 .seg button.on { background: var(--line); color: var(--text); }
+.dgrid > .card.wide { grid-column: 1 / -1; }
