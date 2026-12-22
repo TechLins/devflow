@@ -110,6 +110,11 @@ Depois que um hotfix/ ou release/ entra na main, a develop precisa receber a mai
   - Na primeira vez, pede confirmação.
 - **Conflito:** nada é enviado e o card mostra os arquivos para resolver na mão.
 - **Envio recusado:** a sua conta precisa poder passar pela proteção (bypass) da develop no GitHub.
+- **Marcar no PR, antes do merge:** nos PRs de hotfix/ ou release/ para a main, em Revisar PRs e no card "Para eu revisar" do Início, o devops vê a caixa **Levar para a develop quando tiver merge**.
+  - Ao marcar, o PR ganha o selo "vai para a develop após o merge" e aparece no card do Início, onde dá para desmarcar.
+  - A cada verificação de PRs, o DevFlow confere os marcados. Quando o PR tiver merge na main, ele leva aquela branch para a develop em todos os repositórios com a mesma branch e avisa o resultado por repositório.
+  - Se o PR for fechado sem merge, a marcação some.
+- **PRs para a main com merge commit:** use "Create a merge commit", não squash nem rebase. É pela mensagem do merge que o DevFlow reconhece o nome da branch.
 - **Automático (opcional, desligado por padrão):** em Configurações → Devops, marque **Fazer sozinho**. A cada 10 minutos, se entrou hotfix ou release novo na main, o DevFlow faz o merge na develop e avisa. Conflito vira aviso.
 
 ## Atualizar

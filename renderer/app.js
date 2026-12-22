@@ -63,6 +63,32 @@ function jiraLink(key) {
   return base ? h('a', { onclick: () => call('open:url', `${base.replace(/\/+$/, '')}/browse/${key}`) }, key) : h('span', { class: 'mono' }, key);
 }
 
+// Devops only: on a hotfix/ or release/ PR into main, a box to bring it to develop as soon as it is merged.
+let syncReposP = null;
+const syncRepos = () => (syncReposP = syncReposP || call('sync:repos').catch(() => []));
+const isWatched = (repo, number) => ((state.cfg && state.cfg.syncWatch) || []).some((w) => w.repo === repo && w.number === number);
+function watchCtl(p) {
+  const box = h('span', { class: 'watch' });
+  const main = (state.cfg && state.cfg.main) || 'main';
+  if (p.base !== main || !/^(hotfix|release)\//.test(p.head || '')) return box;
+  syncRepos().then((list) => {
+    if (!list.includes(p.repo)) return;
+    const draw = () => {
+      const on = isWatched(p.repo, p.number);
+      const cb = h('input', { type: 'checkbox', checked: on, onchange: async () => {
+        cb.disabled = true;
+        try { state.cfg.syncWatch = await call('sync:watch', { repo: p.repo, number: p.number, branch: p.head, on: cb.checked }); } catch (e) { toast(e.message); }
+        draw();
+        const hm = findTab('home'); if (hm && hm.drawSync) hm.drawSync();
+      } });
+      box.replaceChildren(h('label', { class: 'row watch-l', title: 'Quando este PR tiver merge na main, o DevFlow leva a branch para a develop em todos os repositórios com o mesmo nome e avisa.' }, cb, 'Levar para a develop quando tiver merge'),
+        ...(on ? [h('span', { class: 'pill ok' }, 'vai para a develop após o merge')] : []));
+    };
+    draw();
+  });
+  return box;
+}
+
 function ext(url, text) { return h('a', { onclick: () => call('open:url', url) }, text); }
 
 // A card that opens and closes (accordion). Remembers whether the dev left it open.
@@ -189,7 +215,10 @@ document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () 
 $('reload').addEventListener('click', () => loadRepos());
 devflow.on('nav', (v) => go(v));
 devflow.on('update', (u) => { state.upd = u; drawUpdate(); });
-devflow.on('sync', () => { const hm = findTab('home'); if (hm && hm.drawSync) hm.drawSync(); });
+devflow.on('sync', async () => {
+  try { state.cfg = await call('config:get'); } catch { /* keep */ }
+  const hm = findTab('home'); if (hm && hm.drawSync) hm.drawSync();
+});
 devflow.on('inbox', (b) => {
   state.inbox = b; updateBadge();
   const t = findTab('review'); if (t && t.loaded) loadTab(t);
@@ -294,7 +323,7 @@ async function renderHome(main, t) {
     if (b.error) { C.review.body.replaceChildren(h('div', { class: 'err' }, b.error)); return; }
     if (!list.length) { empty(C.review, 'Ninguém está esperando a sua revisão.'); return; }
     C.review.body.replaceChildren(...list.slice(0, 5).map((p) => h('div', { class: 'ditem' },
-      h('span', { class: 'mono muted' }, p.repoName), h('span', { class: 'grow' }, ext(p.url, `#${p.number} ${p.title}`)),
+      h('span', { class: 'mono muted' }, p.repoName), h('span', { class: 'grow' }, ext(p.url, `#${p.number} ${p.title}`), watchCtl(p)),
       h('span', { class: 'muted' }, p.author ? `@${p.author}` : ''), h('span', { class: 'warn', title: 'esperando há' }, age(p.createdAt)))));
   }
 
@@ -489,8 +518,13 @@ async function renderHome(main, t) {
       const rows = view === 'branch' ? byBranch() : byRepo();
       const errors = view === 'branch' ? list.filter((x) => x.error).map((x) => h('div', { class: 'ditem' }, h('a', { onclick: () => go('repo', x.dir) }, x.name), h('span', { class: 'bad grow' }, x.error))) : [];
       const ok = list.filter((x) => !x.ahead && !x.error);
-      C.sync.body.replaceChildren(...(rows.length || errors.length ? [...rows, ...errors] : [h('div', { class: 'empty small' }, 'A develop já tem tudo da main em todos os repositórios.')]),
-        ok.length && (rows.length || errors.length) ? h('div', { class: 'hint', style: 'margin-top:6px' }, `Em dia: ${ok.map((x) => x.name).join(', ')}.`) : null);
+      const marks = (state.cfg && state.cfg.syncWatch) || [];
+      const marked = marks.length ? h('div', { class: 'ditem col' },
+        h('div', { class: 'row' }, h('strong', { class: 'grow' }, 'PRs marcados para ir à develop após o merge'), h('span', { class: 'muted' }, 'conferidos a cada verificação de PRs')),
+        ...marks.map((w) => h('div', { class: 'row sub-row' }, h('span', { class: 'mono' }, w.branch), h('span', { class: 'muted grow' }, `${w.repo.split('/')[1]} #${w.number} · aguardando merge na main`),
+          h('a', { onclick: async () => { try { state.cfg.syncWatch = await call('sync:watch', { ...w, on: false }); } catch (e) { toast(e.message); } draw(); } }, 'desmarcar')))) : null;
+      C.sync.body.replaceChildren(...(marked ? [marked] : []),...(rows.length || errors.length ? [...rows, ...errors] : [h('div', { class: 'empty small' }, 'A develop já tem tudo da main em todos os repositórios.')]),
+        ...(ok.length && (rows.length || errors.length) ? [h('div', { class: 'hint', style: 'margin-top:6px' }, `Em dia: ${ok.map((x) => x.name).join(', ')}.`)] : []));
     }
     draw();
   }
@@ -543,7 +577,7 @@ function renderReview(main) {
         const st = p.decision === 'APPROVED' ? h('span', { class: 'ok' }, 'aprovado') : p.decision === 'CHANGES_REQUESTED' ? h('span', { class: 'bad' }, 'alterações pedidas') : h('span', { class: 'warn' }, 'esperando revisão');
         return h('tr', null,
           h('td', { class: 'mono' }, p.repoName),
-          h('td', null, ext(p.url, `#${p.number} ${p.title}`), flowInfo ? h('div', { class: 'hint' }, 'Jira: ', jiraLink(flowInfo[2].toUpperCase())) : null),
+          h('td', null, ext(p.url, `#${p.number} ${p.title}`), flowInfo ? h('div', { class: 'hint' }, 'Jira: ', jiraLink(flowInfo[2].toUpperCase())) : null, watchCtl(p)),
           h('td', null, mine ? st : (p.author ? `@${p.author}` : '')),
           h('td', { class: 'mono muted' }, `${p.head} → ${p.base}`),
           h('td', { class: 'muted' }, age(p.createdAt)));

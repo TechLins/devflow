@@ -101,4 +101,28 @@ async function mergeMainIntoDevelop(dir, cfg, opts = {}) {
   }
 }
 
-module.exports = { canSync, pending, mergeMainIntoDevelop };
+// A pull request marked "levar para a develop quando tiver merge" (entry: { repo, number, branch }).
+// Open: nothing to do. Closed without merge: drop the mark. Merged into main: brings that branch to
+// develop in every repository (repos: [{ dir, name }]) where a branch with the same name entered main
+// and is not in develop yet. One result per repository; a problem in one does not stop the others.
+async function watchStep(entry, repos, cfg) {
+  const pr = await ghJson(['pr', 'view', String(entry.number), '-R', entry.repo, '--json', 'state,headRefName,baseRefName']);
+  if (!pr) throw new Error(`Não consegui ler o PR #${entry.number} de ${entry.repo}.`);
+  if (pr.state === 'OPEN') return { state: 'open' };
+  if (pr.state !== 'MERGED') return { state: 'closed' };
+  const branch = entry.branch || pr.headRefName;
+  const results = [];
+  for (const r of repos) {
+    let p;
+    try { p = await pending(r.dir, cfg); } catch (e) { results.push({ name: r.name, dir: r.dir, ok: false, msg: e.message }); continue; }
+    const it = p.items.find((x) => x.branch === branch);
+    if (!it) continue;
+    try {
+      const res = await mergeMainIntoDevelop(r.dir, cfg, { sha: it.sha, branch });
+      results.push({ name: r.name, dir: r.dir, ok: true, msg: res.note });
+    } catch (e) { results.push({ name: r.name, dir: r.dir, ok: false, msg: e.message }); }
+  }
+  return { state: 'merged', branch, results };
+}
+
+module.exports = { canSync, pending, mergeMainIntoDevelop, watchStep };

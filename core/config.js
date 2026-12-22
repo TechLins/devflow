@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULTS = { folders: [], main: 'main', develop: 'develop', remote: 'origin', jiraUrl: 'https://bichoplay.atlassian.net', jiraBranchField: 'customfield_10436', checkEveryMin: 3, notify: true, aiCommand: '', devopsTeam: '', autoSync: false, syncConfirmed: false };
+const DEFAULTS = { folders: [], main: 'main', develop: 'develop', remote: 'origin', jiraUrl: 'https://bichoplay.atlassian.net', jiraBranchField: 'customfield_10436', checkEveryMin: 3, notify: true, aiCommand: '', devopsTeam: '', autoSync: false, syncConfirmed: false, syncWatch: [] };
 
 function file(dir) { return path.join(dir, 'config.json'); }
 
@@ -23,6 +23,10 @@ function write(dir, patch) {
   if (cfg.devopsTeam && !/^[a-z0-9._-]+$/.test(cfg.devopsTeam)) throw new Error('Time do devops inválido: use o nome do time no GitHub, ex.: devops.');
   cfg.autoSync = Boolean(cfg.autoSync);
   cfg.syncConfirmed = Boolean(cfg.syncConfirmed);
+  // PRs marked "levar para a develop quando tiver merge": { repo: 'Org/name', number, branch }.
+  cfg.syncWatch = (Array.isArray(cfg.syncWatch) ? cfg.syncWatch : [])
+    .filter((w) => w && /^[\w.-]+\/[\w.-]+$/.test(w.repo) && Number.isInteger(w.number) && w.number > 0 && /^(hotfix|release)\/[^\s]+$/.test(w.branch || ''))
+    .map((w) => ({ repo: w.repo, number: w.number, branch: w.branch }));
   for (const k of ['main', 'develop', 'remote']) {
     if (!/^[A-Za-z0-9._/-]+$/.test(cfg[k] || '')) throw new Error(`Nome inválido em ${k}.`);
   }

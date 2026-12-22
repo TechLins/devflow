@@ -127,6 +127,35 @@ async function syncOne(dir, opts) {
   return r;
 }
 
+// PRs marked "levar para a develop quando tiver merge". Runs in the inbox cycle; no request when nothing is marked.
+let watchBusy = false;
+async function watchTick() {
+  const list = cfg().syncWatch;
+  if (!list.length || watchBusy) return;
+  watchBusy = true;
+  try {
+    const repos = await syncRepos();
+    for (const w of list) {
+      if (!repos.some((r) => r.full === w.repo)) continue;
+      let res;
+      try { res = await sync.watchStep(w, repos, cfg()); } catch { continue; }
+      if (res.state === 'open') continue;
+      const rest = cfg().syncWatch.filter((x) => !(x.repo === w.repo && x.number === w.number));
+      config.write(cfgDir(), { syncWatch: rest });
+      if (res.state === 'closed') { notify(`${w.branch}: PR fechado sem merge`, 'A marcação para levar à develop foi retirada.'); continue; }
+      const ok = res.results.filter((x) => x.ok).map((x) => x.name);
+      const bad = res.results.filter((x) => !x.ok);
+      notify(bad.length ? `${w.branch}: develop com problema em ${bad.length} repositório(s)` : `${w.branch} levada para a develop`,
+        [ok.length ? `Feito: ${ok.join(', ')}.` : '', ...bad.map((x) => `${x.name}: ${x.msg}`), !res.results.length ? 'Já estava na develop.' : ''].filter(Boolean).join('\n'));
+      lastWatch.set(`${w.repo}#${w.number}`, res);
+    }
+  } finally {
+    watchBusy = false;
+    if (win) win.webContents.send('sync', null);
+  }
+}
+const lastWatch = new Map();
+
 // Automatic mode (off by default): after a hotfix/ or release/ enters main, merges it into develop and notifies.
 async function autoSync() {
   if (!cfg().autoSync || syncBusy) return;
@@ -232,6 +261,7 @@ async function check() {
     }
     seen = ids;
     box = fresh;
+    watchTick();
   } catch (err) {
     box = box ? { ...box, error: err.message } : { error: err.message, toReview: [], mine: [], count: 0 };
   }
@@ -310,6 +340,12 @@ const handlers = {
   'config:get': () => cfg(),
   'config:set': (patch) => { const c = config.write(cfgDir(), patch || {}); schedule(); return { ...c, org: ORG }; },
   'sync:can': async () => (await syncRepos()).length > 0,
+  'sync:repos': async () => (await syncRepos()).map((r) => r.full),
+  'sync:watch': async ({ repo, number, branch, on }) => {
+    if (!(await syncRepos()).some((r) => r.full === repo)) throw new Error('Só o devops (admin ou maintain no repositório) pode marcar isso.');
+    const rest = cfg().syncWatch.filter((x) => !(x.repo === repo && x.number === number));
+    return config.write(cfgDir(), { syncWatch: on ? [...rest, { repo, number, branch }] : rest }).syncWatch;
+  },
   'sync:list': async () => Promise.all((await syncRepos()).map(async (r) => {
     try { return { dir: r.dir, name: r.name, ...(await sync.pending(r.dir, cfg())) }; } catch (e) { return { dir: r.dir, name: r.name, error: e.message }; }
   })),

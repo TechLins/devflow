@@ -125,3 +125,26 @@ test('same release in two repositories: one merges, the other has a conflict', a
   assert.strictEqual(sh(a.origin, 'rev-list', '--count', 'develop..main'), '0');
   assert.notStrictEqual(sh(b.origin, 'rev-list', '--count', 'develop..main'), '0');
 });
+
+test('marked PR: open waits, merged brings the branch to develop in every repository with it', async () => {
+  const store = path.join(tmp, 'watch-store.json');
+  process.env.DEVFLOW_FAKE_STORE = store;
+  const a = setup('w-a');
+  const b = setup('w-b');
+  const c = setup('w-c');
+  const entry = { repo: 'TechLins/w-a', number: 1, branch: 'release/4.0.0' };
+  fs.writeFileSync(store, JSON.stringify({ prs: [{ repo: 'TechLins/w-a', number: 1, state: 'OPEN', headRefName: 'release/4.0.0', baseRefName: 'main' }] }));
+  const repos = [{ dir: a.clone, name: 'w-a' }, { dir: b.clone, name: 'w-b' }, { dir: c.clone, name: 'w-c' }];
+  assert.strictEqual((await sync.watchStep(entry, repos, cfg)).state, 'open');
+  hotfix(a.seed, 'r.txt', 'r\n', 'release/4.0.0');
+  hotfix(b.seed, 'r.txt', 'r\n', 'release/4.0.0');
+  hotfix(c.seed, 'o.txt', 'o\n', 'hotfix/DJB-99-outro');
+  fs.writeFileSync(store, JSON.stringify({ prs: [{ repo: 'TechLins/w-a', number: 1, state: 'MERGED', headRefName: 'release/4.0.0', baseRefName: 'main' }] }));
+  const r = await sync.watchStep(entry, repos, cfg);
+  assert.strictEqual(r.state, 'merged');
+  assert.deepStrictEqual(r.results.map((x) => [x.name, x.ok]), [['w-a', true], ['w-b', true]]);
+  assert.strictEqual(sh(a.origin, 'rev-list', '--count', 'develop..main'), '0');
+  assert.notStrictEqual(sh(c.origin, 'rev-list', '--count', 'develop..main'), '0');
+  fs.writeFileSync(store, JSON.stringify({ prs: [{ repo: 'TechLins/w-a', number: 1, state: 'CLOSED', headRefName: 'release/4.0.0', baseRefName: 'main' }] }));
+  assert.strictEqual((await sync.watchStep(entry, repos, cfg)).state, 'closed');
+});

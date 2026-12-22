@@ -13,6 +13,11 @@ if (args[0] === 'pr' && args[1] === 'list') {
   const head = opt('--head');
   out(read().prs.filter((p) => p.repo === opt('-R') && (!head || p.headRefName === head)));
 }
+if (args[0] === 'pr' && args[1] === 'view' && opt('-R')) {
+  const pr = read().prs.find((p) => p.repo === opt('-R') && String(p.number) === args[2]);
+  if (!pr) { process.stderr.write('no pull requests found'); process.exit(1); }
+  out(pr);
+}
 if (args[0] === 'pr' && args[1] === 'create') {
   const d = read();
   const number = d.prs.length + 1;
