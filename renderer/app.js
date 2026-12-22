@@ -1203,13 +1203,13 @@ async function renderSettings(main) {
     h('div', { class: 'hint warn' }, 'O diff é código da empresa: com IA na nuvem (Claude, Copilot...) ele sai do seu PC. Com IA local (Ollama) não sai. Use só a IA que a empresa liberou.')));
 
   const devTeam = h('input', { type: 'text', value: c.devopsTeam || '', placeholder: 'opcional, ex.: devops' });
-  const autoSync = h('input', { type: 'checkbox', checked: Boolean(c.autoSync), disabled: true });
-  const devState = h('div', { class: 'hint' }, h('span', { class: 'spin' }), ' Conferindo a sua permissão...');
-  call('sync:can').then((can) => {
-    autoSync.disabled = !can;
-    devState.textContent = can ? 'Você pode levar a main para a develop nos repositórios em que é devops: o card aparece no Início.' : 'Você não tem permissão de devops (admin ou maintain) nos repositórios: nada muda para você.';
-  }).catch(() => { devState.textContent = ''; });
-  main.append(section('devops', [h('strong', null, 'Devops: levar a main para a develop'), h('span', { class: 'pill' }, 'só devops')], { open: false },
+  const autoSync = h('input', { type: 'checkbox', checked: Boolean(c.autoSync) });
+  const devState = h('div', { class: 'hint' }, 'Você pode levar a main para a develop nos repositórios em que é devops: o card aparece no Início.');
+  // Devops only: the section is added only after GitHub confirms the permission; for the others nothing appears.
+  const devSlot = h('div');
+  call('sync:can').then((can) => { if (can) devSlot.append(devSection); }).catch(() => {});
+  main.append(devSlot);
+  const devSection = (section('devops', [h('strong', null, 'Devops: levar a main para a develop'), h('span', { class: 'pill' }, 'só devops')], { open: false },
     h('div', { class: 'hint' }, 'Depois que um hotfix/ ou release/ entra na main, o devops faz o merge da main direto na develop, sem PR. Quem pode: admin ou maintain no repositório da TechLins; com o time preenchido, só quem é do time no GitHub. A conta precisa poder passar pela proteção (bypass) da develop.'),
     h('div', { class: 'form', style: 'margin-top:10px' }, h('label', null, 'Time do devops'), devTeam,
       h('label', null, ''), h('label', { class: 'row' }, autoSync, 'Fazer sozinho: ao ver hotfix ou release novos na main, faz o merge na develop e avisa (a cada 10 minutos)')),
