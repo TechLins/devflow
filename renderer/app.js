@@ -109,6 +109,7 @@ function activate(t) {
   state.tab = t.id; state.view = t.kind; state.dir = t.dir;
   for (const x of tabs) x.pane.hidden = x !== t;
   document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('on', b.dataset.view === t.kind));
+  requestAnimationFrame(() => { const on = $('tabbar').querySelector('.tab.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
   if (!t.loaded) loadTab(t);
   else if (t.stale) { t.stale = false; if (t.reload) t.reload(); else loadTab(t); }
   drawTabs(); renderRepoList(); saveTabs();
@@ -131,6 +132,13 @@ function loadTab(t) {
 }
 
 let dragging = null;
+// The mouse wheel over the tab bar scrolls it sideways (only when the tabs do not fit).
+$('tabbar').addEventListener('wheel', (e) => {
+  const bar = e.currentTarget;
+  if (bar.scrollWidth <= bar.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  bar.scrollLeft += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
 function drawTabs() {
   const bar = $('tabbar');
   bar.textContent = '';
